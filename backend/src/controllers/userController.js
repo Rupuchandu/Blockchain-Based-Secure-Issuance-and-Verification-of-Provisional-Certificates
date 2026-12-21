@@ -1,0 +1,193 @@
+const { sendSuccess } = require('../utils/response');
+const { NotFoundError, BadRequestError } = require('../utils/errors');
+const userRepo = require('../repositories/userRepository');
+const sessionRepo = require('../repositories/sessionRepository');
+const auditRepo = require('../repositories/auditRepository');
+
+async function listUsers(req, res, next) {
+  try {
+    const { search = '', role = '', status = '', page = 1, limit = 10 } = req.query;
+    const data = await userRepo.listUsers({
+      search,
+      role,
+      status,
+      page: Math.max(1, Number(page)),
+      limit: Math.min(50, Math.max(1, Number(limit))),
+    });
+    return sendSuccess(res, 200, 'Users retrieved successfully.', data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function listHolders(req, res, next) {
+  try {
+    const holders = await userRepo.listHolders(req.user.institutionId);
+    return sendSuccess(res, 200, 'Holders retrieved successfully.', { items: holders });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getUser(req, res, next) {
+  try {
+    const user = await userRepo.findUserById(req.params.id);
+    if (!user) throw new NotFoundError('User not found.');
+    return sendSuccess(res, 200, 'User retrieved successfully.', { user });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function createUser(req, res, next) {
+  try {
+    let institutionId = req.body.institutionId || null;
+    if (!institutionId && req.body.roleName !== 'VERIFIER') {
+      const primary = await userRepo.getPrimaryInstitution();
+      institutionId = primary?.id || null;
+    }
+
+    const user = await userRepo.createUser({
+      ...req.body,
+      institutionId,
+    });
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USER_CREATED',
+      resourceType: 'USER',
+      resourceId: user.id,
+      result: 'SUCCESS',
+      metadata: { role: user.role_name, email: user.email },
+    });
+
+    return sendSuccess(res, 201, 'User created successfully.', { user });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateUser(req, res, next) {
+  try {
+    const updated = await userRepo.updateUser(req.params.id, req.body);
+    if (!updated) throw new NotFoundError('User not found.');
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USER_UPDATED',
+      resourceType: 'USER',
+      resourceId: updated.id,
+      result: 'SUCCESS',
+    });
+
+    return sendSuccess(res, 200, 'User updated successfully.', { user: updated });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateUserRole(req, res, next) {
+  try {
+    if (req.params.id === req.user.id && req.body.roleName !== req.user.role) {
+      throw new BadRequestError('Administrators cannot downgrade or reassign their own active role.');
+    }
+    const updated = await userRepo.updateUserRole(req.params.id, req.body.roleName);
+    if (!updated) throw new NotFoundError('User or role not found.');
+
+    await sessionRepo.revokeAllUserSessions(updated.id);
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USER_ROLE_UPDATED',
+      resourceType: 'USER',
+      resourceId: updated.id,
+      result: 'SUCCESS',
+      metadata: { newRole: req.body.roleName },
+    });
+
+    return sendSuccess(res, 200, 'User role updated successfully.', { user: updated });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateUserStatus(req, res, next) {
+  try {
+    if (req.params.id === req.user.id && req.body.accountStatus !== 'ACTIVE') {
+      throw new BadRequestError('Administrators cannot deactivate their own active account.');
+    }
+    const updated = await userRepo.updateUserStatus(req.params.id, req.body.accountStatus);
+    if (!updated) throw new NotFoundError('User not found.');
+
+    if (req.body.accountStatus !== 'ACTIVE') {
+      await sessionRepo.revokeAllUserSessions(updated.id);
+    }
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USER_STATUS_UPDATED',
+      resourceType: 'USER',
+      resourceId: updated.id,
+      result: 'SUCCESS',
+      metadata: { accountStatus: req.body.accountStatus },
+    });
+
+    return sendSuccess(res, 200, 'User status updated successfully.', { user: updated });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function listRoles(req, res, next) {
+  try {
+    const roles = await userRepo.listRoles();
+    return sendSuccess(res, 200, 'Roles retrieved successfully.', { items: roles });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getInstitution(req, res, next) {
+  try {
+    const inst = req.user.institutionId
+      ? await userRepo.getInstitutionById(req.user.institutionId)
+      : await userRepo.getPrimaryInstitution();
+    return sendSuccess(res, 200, 'Institution settings retrieved.', { institution: inst });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateInstitution(req, res, next) {
+  try {
+    const current = req.user.institutionId
+      ? await userRepo.getInstitutionById(req.user.institutionId)
+      : await userRepo.getPrimaryInstitution();
+    if (!current) throw new NotFoundError('Institution record not found.');
+
+    const updated = await userRepo.updateInstitution(current.id, req.body);
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'INSTITUTION_UPDATED',
+      resourceType: 'INSTITUTION',
+      resourceId: current.id,
+      result: 'SUCCESS',
+    });
+
+    return sendSuccess(res, 200, 'Institution settings updated successfully.', { institution: updated });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+module.exports = {
+  listUsers,
+  listHolders,
+  getUser,
+  createUser,
+  updateUser,
+  updateUserRole,
+  updateUserStatus,
+  listRoles,
+  getInstitution,
+  updateInstitution,
+};

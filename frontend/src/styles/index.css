@@ -1,0 +1,293 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --pc-primary: #0D3B3D;
+  --pc-secondary: #145457;
+  --pc-accent: #7FD8C4;
+  --pc-action: #FF6B4A;
+  --pc-bg: #EEF5F2;
+  --pc-card: #FFFFFF;
+  --pc-text: #0D2B2C;
+  --pc-text-secondary: #5F7A78;
+  --pc-border: #D6E5E0;
+  --pc-sidebar-text: #CFE9E2;
+  --pc-sidebar-muted: #7FA9A3;
+  --pc-success-text: #0B7A60;
+  --pc-success-bg: #DCF5EE;
+  --pc-pending-text: #C2401F;
+  --pc-pending-bg: #FFE6DF;
+  --pc-ease: cubic-bezier(.22, .8, .24, 1);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Manrope', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--pc-bg);
+    color: var(--pc-text);
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  h1, h2, h3, h4, h5, h6, .font-display {
+    font-family: 'Sora', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  label {
+    font-family: 'Manrope', system-ui, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--pc-text);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--pc-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Pulse Card & Surface System */
+.card-surface {
+  background-color: var(--pc-card);
+  border: 1px solid var(--pc-border);
+  border-radius: 22px;
+  box-shadow: 0 4px 20px rgba(13, 59, 61, 0.05), 0 1px 3px rgba(13, 59, 61, 0.04);
+  transition: transform 300ms var(--pc-ease), box-shadow 300ms var(--pc-ease);
+}
+
+.card-interactive:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 34px -8px rgba(13, 59, 61, 0.14), 0 6px 14px -6px rgba(13, 59, 61, 0.06);
+}
+
+.sidebar-surface {
+  background-color: var(--pc-primary);
+}
+
+.banner-teal {
+  background-color: var(--pc-primary);
+  border: 1px solid var(--pc-secondary);
+}
+
+/* Pulse Inputs & Soft Teal Focus */
+.pc-input {
+  background-color: #FFFFFF;
+  border: 1px solid var(--pc-border);
+  border-radius: 12px;
+  color: var(--pc-text);
+  font-family: 'Manrope', sans-serif;
+  font-size: 14px;
+  transition: border-color 200ms var(--pc-ease), box-shadow 200ms var(--pc-ease), background-color 200ms var(--pc-ease);
+}
+
+.pc-input::placeholder {
+  color: var(--pc-text-secondary);
+}
+
+.pc-input:focus {
+  outline: none;
+  border-color: var(--pc-secondary);
+  box-shadow: 0 0 0 4px rgba(127, 216, 196, 0.35);
+}
+
+/* Pulse Buttons */
+.pc-btn {
+  font-family: 'Manrope', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 12px;
+  transition: transform 200ms var(--pc-ease), background-color 200ms var(--pc-ease), box-shadow 200ms var(--pc-ease), border-color 200ms var(--pc-ease);
+}
+
+.pc-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+}
+
+.pc-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.pc-btn-coral {
+  background-color: var(--pc-action);
+  color: var(--pc-text);
+  box-shadow: 0 6px 18px -6px rgba(255, 107, 74, 0.5);
+}
+
+.pc-btn-coral:hover:not(:disabled) {
+  background-color: #ff5a36;
+  box-shadow: 0 10px 22px -6px rgba(255, 107, 74, 0.6);
+}
+
+.pc-btn-teal {
+  background-color: var(--pc-primary);
+  color: #FFFFFF;
+}
+
+.pc-btn-teal:hover:not(:disabled) {
+  background-color: var(--pc-secondary);
+}
+
+.pc-btn-secondary {
+  background-color: #FFFFFF;
+  color: var(--pc-text);
+  border: 1px solid var(--pc-border);
+}
+
+.pc-btn-secondary:hover:not(:disabled) {
+  background-color: var(--pc-bg);
+  border-color: var(--pc-secondary);
+}
+
+/* Micro-animations */
+@keyframes pcLoginFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pcPageFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pcFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(12px, -16px, 0) scale(1.03);
+  }
+  66% {
+    transform: translate3d(-10px, 10px, 0) scale(0.98);
+  }
+}
+
+@keyframes pcStaggerRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pcToastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pcChartBarRise {
+  from {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pcLineDraw {
+  from {
+    stroke-dashoffset: 1000;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-login-fade {
+  animation: pcLoginFadeIn 800ms var(--pc-ease) both;
+}
+
+.animate-page-enter {
+  animation: pcPageFadeSlide 500ms var(--pc-ease) both;
+}
+
+.animate-float-slow {
+  animation: pcFloatSlow 14s ease-in-out infinite;
+}
+
+.animate-float-slow-reverse {
+  animation: pcFloatSlow 14s ease-in-out infinite reverse;
+}
+
+.animate-stagger {
+  animation: pcStaggerRise 500ms var(--pc-ease) both;
+  animation-delay: calc(var(--stagger-index, 0) * 80ms);
+}
+
+.animate-toast {
+  animation: pcToastEnter 400ms var(--pc-ease) both;
+}
+
+.animate-chart-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: pcChartBarRise 700ms var(--pc-ease) both;
+}
+
+.animate-chart-line {
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 0;
+  animation: pcLineDraw 900ms var(--pc-ease) both;
+}
+
+/* Toggle switch transition */
+.pc-toggle-track {
+  transition: background-color 300ms var(--pc-ease);
+}
+
+.pc-toggle-thumb {
+  transition: transform 300ms var(--pc-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .card-interactive:hover,
+  .pc-btn:hover:not(:disabled),
+  .pc-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+}

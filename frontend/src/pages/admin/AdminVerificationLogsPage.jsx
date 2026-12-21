@@ -1,0 +1,346 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, getApiBaseUrl } from '../../services/api';
+import { DataTable } from '../../components/common/DataTable';
+import { StatusBadge } from '../../components/common/StatusBadge';
+import { AlertBanner } from '../../components/common/Toast';
+import { Modal } from '../../components/common/Modal';
+import { PageHeader } from '../../components/common/DashboardPrimitives';
+import { IconDownload } from '../../components/common/Icons';
+
+export function AdminVerificationLogsPage() {
+  const [data, setData] = useState({ items: [], total: 0, page: 1, limit: 15 });
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [method, setMethod] = useState('');
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadLogs = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(page), limit: '15' });
+      if (search.trim()) params.set('search', search.trim());
+      if (status) params.set('status', status);
+      if (method) params.set('method', method);
+      const res = await api.get(`/logs/verification?${params}`);
+      setData(res.data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [page, search, status, method]);
+
+  useEffect(() => {
+    loadLogs();
+  }, [loadLogs]);
+
+  return (
+    <div className="space-y-[18px]">
+      <PageHeader
+        title="Verification Logs"
+        description="Complete record of certificate verification requests across the platform."
+      />
+
+      {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+
+      <div className="card-surface overflow-hidden">
+        <div className="p-5 border-b border-[#D6E5E0] flex flex-wrap gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+            placeholder="Search certificate ID or verifier..."
+            className="pc-input px-3.5 py-2 w-full sm:w-64"
+          />
+          <select
+            value={method}
+            onChange={(e) => {
+              setPage(1);
+              setMethod(e.target.value);
+            }}
+            className="pc-input px-3.5 py-2"
+          >
+            <option value="">All Methods</option>
+            <option value="QR_CODE">QR_CODE</option>
+            <option value="DEEP_LINK">DEEP_LINK</option>
+            <option value="PRESENTATION">PRESENTATION</option>
+          </select>
+          <select
+            value={status}
+            onChange={(e) => {
+              setPage(1);
+              setStatus(e.target.value);
+            }}
+            className="pc-input px-3.5 py-2"
+          >
+            <option value="">All Outcomes</option>
+            <option value="VALID">VALID</option>
+            <option value="INVALID_TAMPERED">INVALID_TAMPERED</option>
+            <option value="INVALID_EXPIRED">INVALID_EXPIRED</option>
+            <option value="INVALID_REVOKED">INVALID_REVOKED</option>
+            <option value="INVALID_NOT_FOUND">INVALID_NOT_FOUND</option>
+            <option value="VERIFICATION_UNAVAILABLE">VERIFICATION_UNAVAILABLE</option>
+          </select>
+        </div>
+
+        <DataTable
+          loading={loading}
+          rows={data.items}
+          pagination={{ page: data.page, limit: data.limit, total: data.total }}
+          onPageChange={setPage}
+          columns={[
+            {
+              key: 'credential_identifier',
+              label: 'Certificate ID',
+              render: (r) => <span className="font-mono text-xs">{r.credential_identifier || 'UNRESOLVED'}</span>,
+            },
+            { key: 'verifier_name', label: 'Verifier' },
+            { key: 'verification_method', label: 'Method' },
+            {
+              key: 'verification_status',
+              label: 'Result',
+              render: (r) => <StatusBadge value={r.verification_status} />,
+            },
+            {
+              key: 'signature_status',
+              label: 'Signature',
+              render: (r) => <StatusBadge value={r.signature_status} />,
+            },
+            {
+              key: 'verified_at',
+              label: 'Timestamp (UTC)',
+              render: (r) => new Date(r.verified_at).toLocaleString(),
+            },
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function AdminFailedVerificationsPage() {
+  const [data, setData] = useState({ items: [], total: 0, repeatedFailures: [], page: 1, limit: 15 });
+  const [search, setSearch] = useState('');
+  const [failureCategory, setFailureCategory] = useState('');
+  const [verificationMethod, setVerificationMethod] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState(null);
+
+  const loadFailures = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ page: String(page), limit: '15' });
+      if (search.trim()) params.set('search', search.trim());
+      if (failureCategory) params.set('failureCategory', failureCategory);
+      if (verificationMethod) params.set('verificationMethod', verificationMethod);
+      if (fromDate) params.set('fromDate', new Date(fromDate).toISOString());
+      if (toDate) params.set('toDate', new Date(toDate).toISOString());
+
+      const res = await api.get(`/logs/failed-verifications?${params}`);
+      setData(res.data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [page, search, failureCategory, verificationMethod, fromDate, toDate]);
+
+  useEffect(() => {
+    loadFailures();
+  }, [loadFailures]);
+
+  const exportUrl = (() => {
+    const params = new URLSearchParams();
+    if (search.trim()) params.set('search', search.trim());
+    if (failureCategory) params.set('failureCategory', failureCategory);
+    if (verificationMethod) params.set('verificationMethod', verificationMethod);
+    return `${getApiBaseUrl()}/logs/failed-verifications/export?${params}`;
+  })();
+
+  return (
+    <div className="space-y-[18px]">
+      <PageHeader
+        title="Failed Verification Monitoring"
+        description={`Immutable audit log of unsuccessful verification attempts (${data.total} total recorded).`}
+        actions={
+          <a
+            href={exportUrl}
+            className="pc-btn pc-btn-coral inline-flex items-center gap-2 px-5 py-2.5 text-sm"
+          >
+            <IconDownload className="w-4 h-4" /> Export CSV Report
+          </a>
+        }
+      />
+
+      {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+
+      {data.repeatedFailures?.length > 0 && (
+        <div className="bg-[#FFE6DF] border border-[#FF6B4A]/40 rounded-[22px] p-5">
+          <h3 className="font-display text-sm font-bold text-[#C2401F] mb-2.5">
+            Repeated Failure Alerts (Last 7 Days)
+          </h3>
+          <div className="flex flex-wrap gap-2.5">
+            {data.repeatedFailures.map((rf) => (
+              <span
+                key={rf.credential_identifier}
+                className="px-3 py-1 rounded-full bg-white border border-[#FF6B4A]/35 text-xs font-semibold text-[#0D2B2C]"
+              >
+                {rf.credential_identifier}: {rf.attempt_count} failed attempts
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="card-surface overflow-hidden">
+        <div className="p-5 border-b border-[#D6E5E0] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+            placeholder="Search ID, reason, correlation..."
+            className="pc-input px-3.5 py-2"
+          />
+          <select
+            value={failureCategory}
+            onChange={(e) => {
+              setPage(1);
+              setFailureCategory(e.target.value);
+            }}
+            className="pc-input px-3.5 py-2"
+          >
+            <option value="">All Failure Categories</option>
+            <option value="TAMPERED_CREDENTIAL">TAMPERED_CREDENTIAL</option>
+            <option value="EXPIRED_CREDENTIAL">EXPIRED_CREDENTIAL</option>
+            <option value="REVOKED_CREDENTIAL">REVOKED_CREDENTIAL</option>
+            <option value="UNKNOWN_CREDENTIAL">UNKNOWN_CREDENTIAL</option>
+            <option value="INVALID_DIGITAL_SIGNATURE">INVALID_DIGITAL_SIGNATURE</option>
+            <option value="UNTRUSTED_ISSUER">UNTRUSTED_ISSUER</option>
+            <option value="EXPIRED_SHARING_LINK">EXPIRED_SHARING_LINK</option>
+            <option value="INVALID_QR_CODE">INVALID_QR_CODE</option>
+            <option value="BLOCKCHAIN_SERVICE_UNAVAILABLE">BLOCKCHAIN_SERVICE_UNAVAILABLE</option>
+          </select>
+          <select
+            value={verificationMethod}
+            onChange={(e) => {
+              setPage(1);
+              setVerificationMethod(e.target.value);
+            }}
+            className="pc-input px-3.5 py-2"
+          >
+            <option value="">All Methods</option>
+            <option value="QR_CODE">QR_CODE</option>
+            <option value="DEEP_LINK">DEEP_LINK</option>
+            <option value="PRESENTATION">PRESENTATION</option>
+          </select>
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => {
+              setPage(1);
+              setFromDate(e.target.value);
+            }}
+            aria-label="From date"
+            className="pc-input px-3.5 py-2"
+          />
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => {
+              setPage(1);
+              setToDate(e.target.value);
+            }}
+            aria-label="To date"
+            className="pc-input px-3.5 py-2"
+          />
+        </div>
+
+        <DataTable
+          loading={loading}
+          rows={data.items}
+          pagination={{ page: data.page, limit: data.limit, total: data.total }}
+          onPageChange={setPage}
+          columns={[
+            {
+              key: 'credential_identifier',
+              label: 'Credential',
+              render: (r) => <span className="font-mono text-xs">{r.credential_identifier || 'UNRESOLVED'}</span>,
+            },
+            { key: 'verification_method', label: 'Method' },
+            {
+              key: 'failure_category',
+              label: 'Category',
+              render: (r) => <StatusBadge value="FAILED" label={r.failure_category.replace(/_/g, ' ')} />,
+            },
+            {
+              key: 'failure_reason',
+              label: 'Reason',
+              render: (r) => <span className="text-xs text-[#5F7A78] line-clamp-2 max-w-xs">{r.failure_reason}</span>,
+            },
+            {
+              key: 'created_at',
+              label: 'Timestamp (UTC)',
+              render: (r) => new Date(r.created_at).toLocaleString(),
+            },
+            {
+              key: 'actions',
+              label: 'Inspect',
+              render: (r) => (
+                <button
+                  type="button"
+                  onClick={() => setSelected(r)}
+                  className="text-xs font-bold text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
+                >
+                  Inspect
+                </button>
+              ),
+            },
+          ]}
+        />
+      </div>
+
+      <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title="Failed Verification Diagnostic Detail">
+        {selected && (
+          <div className="space-y-4 text-sm">
+            <div className="grid grid-cols-2 gap-3 bg-[#EEF5F2] p-4 rounded-[16px] border border-[#D6E5E0] text-xs">
+              <div>
+                <span className="text-[#5F7A78] block">Log ID</span>
+                <span className="font-mono text-[#0D2B2C]">{selected.id}</span>
+              </div>
+              <div>
+                <span className="text-[#5F7A78] block">Correlation ID</span>
+                <span className="font-mono text-[#0D2B2C]">{selected.correlation_id}</span>
+              </div>
+              <div>
+                <span className="text-[#5F7A78] block">Method</span>
+                <span className="font-bold text-[#0D2B2C]">{selected.verification_method}</span>
+              </div>
+              <div>
+                <span className="text-[#5F7A78] block">Verifier</span>
+                <span className="text-[#0D2B2C]">{selected.verifier_email || selected.verifier_id || 'Unknown'}</span>
+              </div>
+            </div>
+            <div>
+              <span className="text-xs font-semibold text-[#5F7A78] block mb-1.5">Failure Reason</span>
+              <p className="text-sm text-[#C2401F] bg-[#FFE6DF] border border-[#FF6B4A]/35 rounded-[12px] p-3.5 font-medium">
+                {selected.failure_reason}
+              </p>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
