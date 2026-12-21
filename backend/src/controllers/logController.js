@@ -1,5 +1,6 @@
 const { sendSuccess } = require('../utils/response');
 const { NotFoundError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const verificationRepo = require('../repositories/verificationRepository');
 const auditRepo = require('../repositories/auditRepository');
 
@@ -13,13 +14,14 @@ function escapeCsvCell(val) {
 
 async function listVerificationLogs(req, res, next) {
   try {
-    const { status = '', method = '', search = '', page = 1, limit = 15 } = req.query;
+    const { status = '', method = '', search = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 15, 50);
     const data = await verificationRepo.listVerificationLogs({
       status,
       method,
       search,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Verification logs retrieved.', data);
   } catch (err) {
@@ -35,17 +37,16 @@ async function listFailedVerifications(req, res, next) {
       verificationMethod = '',
       fromDate = '',
       toDate = '',
-      page = 1,
-      limit = 15,
     } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 15, 50);
     const data = await verificationRepo.listFailedVerifications({
       search,
       failureCategory,
       verificationMethod,
       fromDate,
       toDate,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Failed verification logs retrieved.', data);
   } catch (err) {
@@ -125,12 +126,13 @@ async function exportFailedVerificationsCsv(req, res, next) {
 
 async function listAuditLogs(req, res, next) {
   try {
-    const { search = '', result = '', page = 1, limit = 20 } = req.query;
+    const { search = '', result = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 20, 50);
     const data = await auditRepo.listAuditLogs({
       search,
       result,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Audit logs retrieved.', data);
   } catch (err) {

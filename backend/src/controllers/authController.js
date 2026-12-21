@@ -53,10 +53,9 @@ async function devWalletSign(req, res, next) {
 
 async function getSession(req, res, next) {
   try {
-    // Issue a fresh CSRF token tied to the active session or reuse safe rotation
+    // Issue a fresh CSRF token tied to the active session
     const rawCsrf = generateSecureToken(24);
-    const { query } = require('../config/db');
-    await query(`UPDATE sessions SET csrf_token_hash = $2 WHERE id = $1`, [req.session.id, sha256Hex(rawCsrf)]);
+    await sessionRepo.rotateCsrfToken(req.session.id, sha256Hex(rawCsrf));
 
     return sendSuccess(res, 200, 'Session active.', {
       authenticated: true,
@@ -83,7 +82,12 @@ async function logout(req, res, next) {
   try {
     const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
     await authService.logout(rawToken, req.user?.id);
-    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    res.clearCookie(SESSION_COOKIE_NAME, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: env.nodeEnv === 'production',
+      path: '/',
+    });
     return sendSuccess(res, 200, 'Logged out successfully.', {});
   } catch (err) {
     return next(err);

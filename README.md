@@ -96,7 +96,8 @@ In development (`NODE_ENV=development`), setting `CREDENTIAL_INTEGRATION_MODE=de
 
 ## Known Limitations & Environment Notes
 
-- **PostgreSQL & Live IDS Endpoint**: On the development machine used for initial scaffolding, PostgreSQL and external IDS agent credentials were not installed, so backend API tests run against an in-memory `pg` query stub and live database migrations require a running PostgreSQL instance.
+- **Live PostgreSQL Verified**: Migrations (`001_initial_schema`, `002_fix_utc_defaults`, `003_supporting_columns`), idempotent seeding, RBAC, dashboards, verification, and immutability triggers are verified live against PostgreSQL 18 (`certverify`).
+- **Live IDS Endpoint**: No external IDS agent URL or `IDS_API_KEY` is configured in this workspace yet, so local development runs in explicit `development_mock` mode (`simulated: true`) until the IDS environment variables above are supplied.
 - **PDF Signing**: Downloaded PDFs are human-readable representations containing an embedded verification QR code and canonical SHA-256 digest; authoritative cryptographic verification relies on the digital Verifiable Credential.
 
 ## Troubleshooting

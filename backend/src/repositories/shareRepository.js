@@ -43,7 +43,7 @@ async function findShareById(id) {
 async function revokeShare(id, holderId) {
   const res = await query(
     `UPDATE credential_shares
-     SET is_active = FALSE, revoked_at = (NOW() AT TIME ZONE 'UTC')
+     SET is_active = FALSE, revoked_at = NOW()
      WHERE id = $1 AND holder_id = $2 AND is_active = TRUE
      RETURNING *`,
     [id, holderId]

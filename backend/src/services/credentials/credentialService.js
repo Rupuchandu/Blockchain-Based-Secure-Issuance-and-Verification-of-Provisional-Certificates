@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { env } = require('../../config/env');
 const { BadRequestError, ForbiddenError, NotFoundError } = require('../../utils/errors');
 const { hashCredentialClaims } = require('../../utils/crypto');
 const credentialRepo = require('../../repositories/credentialRepository');
@@ -7,6 +8,7 @@ const userRepo = require('../../repositories/userRepository');
 const notificationRepo = require('../../repositories/notificationRepository');
 const auditRepo = require('../../repositories/auditRepository');
 const idsService = require('../blockchain/idsService');
+const pdfService = require('./pdfService');
 
 async function issueCredential(payload, issuerUser) {
   // Prevent duplicate issuance from retries
@@ -46,6 +48,9 @@ async function issueCredential(payload, issuerUser) {
   }
 
   const issueDate = payload.issueDate ? new Date(payload.issueDate) : new Date();
+  if (Number.isNaN(issueDate.getTime())) {
+    throw new BadRequestError('Invalid issueDate format.', [], 'INVALID_DATE');
+  }
   const validityMonths = Number(payload.validityMonths ?? template.template_configuration?.validityMonths ?? 12);
   const expiresAt = validityMonths > 0
     ? new Date(issueDate.getTime() + validityMonths * 30 * 24 * 60 * 60 * 1000)
@@ -54,51 +59,113 @@ async function issueCredential(payload, issuerUser) {
   const year = issueDate.getUTCFullYear();
   const credentialIdentifier = `CERT-${year}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
+  // Allocate sequential collision-resistant institutional PC number from PostgreSQL sequence
+  let pcNumber = null;
+  try {
+    pcNumber = await credentialRepo.nextPcNumber();
+  } catch {
+    pcNumber = null;
+  }
+  if (!pcNumber) {
+    pcNumber = String(year).slice(-2) + crypto.randomInt(1000, 9999);
+  }
+
+  const barcodeValue = credentialIdentifier;
+  const aadhaarMasked = payload.aadhaarMasked
+    ? pdfService.maskAadhaar(payload.aadhaarMasked)
+    : pdfService.maskAadhaar(payload.aadhaarNumber);
+
+  // Merge institutional header/assets into historical immutable template snapshot
+  const templateCfg = template.template_configuration || {};
+  const templateSnapshot = {
+    ...templateCfg,
+    institutionName: templateCfg.institutionName || institution?.institution_name || '',
+    autonomousStatus: templateCfg.autonomousStatus ?? institution?.autonomous_status ?? '(AUTONOMOUS)',
+    accreditationInfo: templateCfg.accreditationInfo || institution?.accreditation_info || '',
+    affiliatedUniversity: templateCfg.affiliatedUniversity || institution?.affiliated_university || '',
+    institutionAddress: templateCfg.institutionAddress || institution?.address || '',
+    pincode: templateCfg.pincode || institution?.pincode || '',
+    institutionLogo: templateCfg.institutionLogo || institution?.logo_reference || '',
+    institutionEmblem: templateCfg.institutionEmblem || institution?.emblem_reference || '',
+    controllerSignature: templateCfg.controllerSignature || institution?.controller_signature_reference || '',
+    principalSignature: templateCfg.principalSignature || institution?.principal_signature_reference || '',
+    officialSealLeft: templateCfg.officialSealLeft || institution?.official_seal_left_reference || '',
+    officialSealRight: templateCfg.officialSealRight || institution?.official_seal_right_reference || '',
+  };
+
   const academicClaims = {
     credentialIdentifier,
+    pcNumber,
+    barcodeValue,
     issuerDid,
     holderDid: holder.did,
     institutionName: institution?.institution_name || template.institution_name,
     studentName: payload.studentName,
+    fatherName: payload.fatherName || '',
+    motherName: payload.motherName || '',
+    gender: payload.gender || 'UNSPECIFIED',
+    aadhaarMasked,
+    photoReference: payload.photoReference || '',
     rollNumber: payload.rollNumber,
     registrationNumber: payload.registrationNumber,
     degree: payload.degree,
     branch: payload.branch,
     academicYear: payload.academicYear,
     graduationYear: Number(payload.graduationYear),
+    examMonth: payload.examMonth || '',
+    examYear: payload.examYear || Number(payload.graduationYear),
+    classDivision: payload.classDivision || 'First Class',
+    mediumOfInstruction: payload.mediumOfInstruction || 'English',
     cgpa: Number(payload.cgpa).toFixed(2),
     issuedAt: issueDate.toISOString(),
     expiresAt: expiresAt ? expiresAt.toISOString() : '',
     remarks: payload.remarks || '',
     issuerName: payload.issuerName || issuerUser.fullName,
-    issuerDesignation: payload.issuerDesignation || template.template_configuration?.issuerDesignation || 'Controller of Examinations',
+    issuerDesignation: payload.issuerDesignation || templateCfg.issuerDesignation || 'Controller of Examinations',
   };
 
   // Create initial pending record before calling blockchain/IDS so partial failures are auditable
-  const pending = await credentialRepo.createPendingCredential({
-    credentialIdentifier,
-    templateId: template.id,
-    templateVersion: template.version,
-    issuerId: issuerUser.id,
-    holderId: holder.id,
-    institutionId: template.institution_id,
-    issuerDid,
-    schemaReference: 'pending',
-    credentialDefinitionReference: 'pending',
-    credentialHash: hashCredentialClaims({
-      ...academicClaims,
+  let pending;
+  try {
+    pending = await credentialRepo.createPendingCredential({
+      credentialIdentifier,
+      templateId: template.id,
+      templateVersion: template.version,
+      issuerId: issuerUser.id,
+      holderId: holder.id,
+      institutionId: template.institution_id,
+      issuerDid,
       schemaReference: 'pending',
       credentialDefinitionReference: 'pending',
-    }),
-    credentialReference: 'pending',
-    credentialClaims: academicClaims,
-    templateSnapshot: template.template_configuration,
-    idempotencyKey: payload.idempotencyKey || null,
-    issuedAt: issueDate,
-    expiresAt,
-    credentialStatus: 'ISSUANCE_PENDING',
-    deliveryStatus: 'PENDING',
-  });
+      credentialHash: hashCredentialClaims({
+        ...academicClaims,
+        schemaReference: 'pending',
+        credentialDefinitionReference: 'pending',
+      }),
+      credentialReference: 'pending',
+      credentialClaims: academicClaims,
+      templateSnapshot,
+      idempotencyKey: payload.idempotencyKey || null,
+      issuedAt: issueDate,
+      expiresAt,
+      credentialStatus: 'ISSUANCE_PENDING',
+      deliveryStatus: 'PENDING',
+      pcNumber,
+      barcodeValue,
+      examMonth: academicClaims.examMonth,
+      examYear: academicClaims.examYear,
+      classDivision: academicClaims.classDivision,
+      mediumOfInstruction: academicClaims.mediumOfInstruction,
+    });
+  } catch (err) {
+    if (err.code === '23505' && payload.idempotencyKey) {
+      const existing = await credentialRepo.findByIdempotencyKey(payload.idempotencyKey);
+      if (existing) {
+        return { credential: existing, idempotentReplay: true };
+      }
+    }
+    throw err;
+  }
 
   try {
     const idsResult = await idsService.issueCredential({
@@ -124,14 +191,42 @@ async function issueCredential(payload, issuerUser) {
     const credentialStatus = idsResult.delivered ? 'DELIVERED' : 'ISSUED';
     const deliveryStatus = idsResult.delivered ? 'DELIVERED' : 'PENDING';
 
-    // Update hash + claims + ledger references atomically
+    // Generate official A4 provisional certificate PDF & compute its SHA-256 digest
+    const verificationUrl = `${env.frontendUrl.replace(/\/+$/, '')}/verify/deep-link?id=${encodeURIComponent(credentialIdentifier)}`;
+    let pdfMeta = { storageReference: null, pdfSha256Hash: null };
+    try {
+      const pdfBuffer = await pdfService.generateCertificatePdfBuffer(
+        {
+          ...pending,
+          pc_number: pcNumber,
+          barcode_value: barcodeValue,
+          credential_hash: finalCredentialHash,
+          schema_reference: idsResult.schemaReference,
+          credential_definition_reference: idsResult.credentialDefinitionReference,
+          credential_claims: finalClaims,
+          template_snapshot: templateSnapshot,
+          issued_at: issueDate,
+          expires_at: expiresAt,
+          medium_of_instruction: academicClaims.mediumOfInstruction,
+        },
+        verificationUrl
+      );
+      pdfMeta = pdfService.saveCertificatePdfFile(credentialIdentifier, pdfBuffer);
+    } catch (pdfErr) {
+      throw new Error(`PDF generation failed: ${pdfErr.message}`);
+    }
+
+    // Update hash, claims, refs, PDF metadata, status, and ledger record atomically in a single transaction
     await credentialRepo.finalizeCredentialIssuance(pending.id, {
       credentialReference: idsResult.credentialReference,
       schemaReference: idsResult.schemaReference,
       credentialDefinitionReference: idsResult.credentialDefinitionReference,
+      credentialHash: finalCredentialHash,
       credentialClaims: finalClaims,
       credentialStatus,
       deliveryStatus,
+      pdfStorageReference: pdfMeta.storageReference,
+      pdfSha256Hash: pdfMeta.pdfSha256Hash,
       ledgerRecord: {
         operationType: 'CREDENTIAL_ISSUE',
         networkName: idsResult.networkName,
@@ -139,10 +234,6 @@ async function issueCredential(payload, issuerUser) {
         operationStatus: idsResult.operationStatus,
       },
     });
-
-    // Ensure canonical credential_hash matches final schemaReference & credDefReference
-    const { query } = require('../../config/db');
-    await query(`UPDATE credentials SET credential_hash = $2 WHERE id = $1`, [pending.id, finalCredentialHash]);
 
     await notificationRepo.createNotification({
       userId: holder.id,

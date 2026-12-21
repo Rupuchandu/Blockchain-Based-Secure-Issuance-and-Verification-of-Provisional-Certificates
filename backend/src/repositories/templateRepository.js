@@ -88,7 +88,7 @@ async function updateTemplate(id, { templateName, description, templateConfigura
          template_configuration = COALESCE($4, template_configuration),
          status = COALESCE($5, status),
          version = version + 1,
-         updated_at = (NOW() AT TIME ZONE 'UTC')
+         updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [
@@ -119,13 +119,29 @@ async function duplicateTemplate(id, createdBy) {
 async function archiveTemplate(id) {
   const res = await query(
     `UPDATE certificate_templates
-     SET status = 'ARCHIVED', updated_at = (NOW() AT TIME ZONE 'UTC')
+     SET status = 'ARCHIVED', updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [id]
   );
   if (res.rows.length === 0) return null;
   return findTemplateById(id);
+}
+
+async function countCredentialsUsingTemplate(templateId) {
+  const res = await query(
+    `SELECT COUNT(*)::int AS count FROM credentials WHERE template_id = $1`,
+    [templateId]
+  );
+  return res.rows[0]?.count || 0;
+}
+
+async function deleteUnusedTemplate(id) {
+  const res = await query(
+    `DELETE FROM certificate_templates WHERE id = $1 RETURNING id, template_name`,
+    [id]
+  );
+  return res.rows[0] || null;
 }
 
 module.exports = {
@@ -135,4 +151,6 @@ module.exports = {
   updateTemplate,
   duplicateTemplate,
   archiveTemplate,
+  countCredentialsUsingTemplate,
+  deleteUnusedTemplate,
 };

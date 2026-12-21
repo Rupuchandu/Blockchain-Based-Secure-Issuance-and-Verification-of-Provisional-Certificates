@@ -170,7 +170,17 @@ export function DashboardLayout() {
 
   const isRouteActive = (item) => {
     if (item.end) return location.pathname === item.to;
-    return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
+    const matches =
+      location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
+    if (!matches) return false;
+    // Prefer the most specific matching menu item (e.g., /issuer/templates/new over /issuer/templates)
+    const hasMoreSpecificMatch = menuItems.some(
+      (other) =>
+        other.to !== item.to &&
+        other.to.length > item.to.length &&
+        (location.pathname === other.to || location.pathname.startsWith(`${other.to}/`))
+    );
+    return !hasMoreSpecificMatch;
   };
 
   const renderNavLinks = (isDesktop = false) => {

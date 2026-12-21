@@ -1,6 +1,7 @@
 const { env } = require('../config/env');
 const { sendSuccess } = require('../utils/response');
 const { NotFoundError, ForbiddenError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const credentialRepo = require('../repositories/credentialRepository');
 const credentialService = require('../services/credentials/credentialService');
 const pdfService = require('../services/credentials/pdfService');
@@ -22,13 +23,22 @@ async function issueCredential(req, res, next) {
 
 async function listCredentials(req, res, next) {
   try {
-    const { status = '', deliveryStatus = '', search = '', page = 1, limit = 10 } = req.query;
+    const {
+      status = '',
+      deliveryStatus = '',
+      search = '',
+      sortBy = 'created_at',
+      sortDir = 'desc',
+    } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 10, 50);
     const filters = {
       status,
       deliveryStatus,
       search,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
+      sortBy,
+      sortDir,
     };
 
     if (req.user.role === 'ISSUER') {
@@ -87,7 +97,20 @@ async function downloadCredentialPdf(req, res, next) {
     authorizeCredentialRead(credential, req.user);
 
     const verificationUrl = `${env.frontendUrl.replace(/\/+$/, '')}/verify/deep-link?id=${encodeURIComponent(credential.credential_identifier)}`;
-    const pdfBuffer = await pdfService.generateCertificatePdfBuffer(credential, verificationUrl);
+    let pdfBuffer = pdfService.readCertificatePdfFile(credential.pdf_storage_reference);
+
+    // If stored PDF exists, verify its SHA-256 matches the immutable database digest
+    if (pdfBuffer && credential.pdf_sha256_hash) {
+      const crypto = require('crypto');
+      const currentHash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
+      if (currentHash !== credential.pdf_sha256_hash) {
+        pdfBuffer = null;
+      }
+    }
+
+    if (!pdfBuffer) {
+      pdfBuffer = await pdfService.generateCertificatePdfBuffer(credential, verificationUrl);
+    }
 
     await auditRepo.logEvent({
       userId: req.user.id,

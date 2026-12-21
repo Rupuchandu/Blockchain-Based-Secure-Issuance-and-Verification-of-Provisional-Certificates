@@ -2,6 +2,7 @@ const express = require('express');
 const { ROLES, PERMISSIONS } = require('../config/permissions');
 const { authenticateSession, requireRole, requirePermission, validateRequest } = require('../middleware/authMiddleware');
 const {
+  studentProfileSchema,
   createUserSchema,
   updateUserSchema,
   updateUserRoleSchema,
@@ -16,6 +17,7 @@ router.use(authenticateSession);
 
 router.get('/roles', requirePermission(PERMISSIONS.USERS_MANAGE), userController.listRoles);
 router.get('/holders', requireRole(ROLES.ADMIN, ROLES.ISSUER), userController.listHolders);
+router.get('/institutions', requireRole(ROLES.ADMIN, ROLES.ISSUER), userController.listInstitutions);
 router.get('/institution', requireRole(ROLES.ADMIN, ROLES.ISSUER), userController.getInstitution);
 router.patch(
   '/institution',
@@ -39,6 +41,12 @@ router.patch(
   requirePermission(PERMISSIONS.USERS_MANAGE),
   validateRequest(updateUserStatusSchema),
   userController.updateUserStatus
+);
+router.put(
+  '/:id/student-profile',
+  requirePermission(PERMISSIONS.USERS_MANAGE),
+  validateRequest(studentProfileSchema),
+  userController.upsertStudentProfile
 );
 
 module.exports = router;

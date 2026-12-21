@@ -38,7 +38,24 @@ async function findUserByEmail(email) {
   return res.rows[0] || null;
 }
 
-async function listUsers({ search = '', role = '', status = '', page = 1, limit = 10 }) {
+const USER_SORT_COLUMNS = Object.freeze({
+  created_at: 'u.created_at',
+  full_name: 'u.full_name',
+  email: 'u.email',
+  role_name: 'r.role_name',
+  account_status: 'u.account_status',
+  last_login_at: 'u.last_login_at',
+});
+
+async function listUsers({
+  search = '',
+  role = '',
+  status = '',
+  page = 1,
+  limit = 10,
+  sortBy = 'created_at',
+  sortDir = 'desc',
+}) {
   const conditions = [];
   const params = [];
   let idx = 1;
@@ -70,6 +87,9 @@ async function listUsers({ search = '', role = '', status = '', page = 1, limit 
     params
   );
 
+  const sortColumn = USER_SORT_COLUMNS[sortBy] || USER_SORT_COLUMNS.created_at;
+  const sortDirection = String(sortDir).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+
   const listParams = [...params, limit, offset];
   const rowsRes = await query(
     `SELECT u.id, u.full_name, u.email, u.did, r.role_name, u.institution_id,
@@ -80,7 +100,7 @@ async function listUsers({ search = '', role = '', status = '', page = 1, limit 
      LEFT JOIN institutions i ON i.id = u.institution_id
      LEFT JOIN student_profiles sp ON sp.user_id = u.id
      ${whereClause}
-     ORDER BY u.created_at DESC
+     ORDER BY ${sortColumn} ${sortDirection}
      LIMIT $${idx} OFFSET $${idx + 1}`,
     listParams
   );
@@ -96,7 +116,10 @@ async function listUsers({ search = '', role = '', status = '', page = 1, limit 
 async function listHolders(institutionId) {
   const res = await query(
     `SELECT u.id, u.full_name, u.email, u.did, u.account_status,
-            sp.roll_number, sp.registration_number, sp.degree, sp.branch, sp.academic_year, sp.graduation_year, sp.cgpa
+            sp.roll_number, sp.registration_number, sp.degree, sp.branch, sp.academic_year,
+            sp.graduation_year, sp.cgpa, sp.father_name, sp.mother_name, sp.gender,
+            sp.aadhaar_masked, sp.photo_reference, sp.medium_of_instruction,
+            sp.exam_month, sp.exam_year, sp.class_division
      FROM users u
      JOIN roles r ON r.id = u.role_id
      LEFT JOIN student_profiles sp ON sp.user_id = u.id
@@ -128,8 +151,15 @@ async function createUser({ fullName, email, did, roleName, institutionId, accou
       await client.query(
         `INSERT INTO student_profiles (
           user_id, institution_id, roll_number, registration_number,
-          degree, branch, academic_year, graduation_year, cgpa
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          degree, branch, academic_year, graduation_year, cgpa,
+          father_name, mother_name, gender, aadhaar_masked, photo_reference,
+          medium_of_instruction, exam_month, exam_year, class_division
+        ) VALUES (
+          $1, $2, $3, $4,
+          $5, $6, $7, $8, $9,
+          $10, $11, $12, $13, $14,
+          $15, $16, $17, $18
+        )`,
         [
           userId,
           institutionId,
@@ -140,6 +170,15 @@ async function createUser({ fullName, email, did, roleName, institutionId, accou
           studentProfile.academicYear,
           studentProfile.graduationYear,
           studentProfile.cgpa,
+          studentProfile.fatherName || '',
+          studentProfile.motherName || '',
+          studentProfile.gender || 'UNSPECIFIED',
+          studentProfile.aadhaarMasked || '',
+          studentProfile.photoReference || '',
+          studentProfile.mediumOfInstruction || 'English',
+          studentProfile.examMonth || '',
+          studentProfile.examYear ?? null,
+          studentProfile.classDivision || '',
         ]
       );
     }
@@ -156,16 +195,35 @@ async function createUser({ fullName, email, did, roleName, institutionId, accou
 }
 
 async function updateUser(id, { fullName, email, did, institutionId }) {
+  const updates = [];
+  const params = [id];
+  let idx = 2;
+
+  if (fullName !== undefined) {
+    updates.push(`full_name = $${idx++}`);
+    params.push(fullName);
+  }
+  if (email !== undefined) {
+    updates.push(`email = $${idx++}`);
+    params.push(email);
+  }
+  if (did !== undefined) {
+    updates.push(`did = $${idx++}`);
+    params.push(did);
+  }
+  if (institutionId !== undefined) {
+    updates.push(`institution_id = $${idx++}`);
+    params.push(institutionId);
+  }
+
+  if (updates.length === 0) {
+    return findUserById(id);
+  }
+
+  updates.push('updated_at = NOW()');
   const res = await query(
-    `UPDATE users
-     SET full_name = COALESCE($2, full_name),
-         email = COALESCE($3, email),
-         did = COALESCE($4, did),
-         institution_id = COALESCE($5, institution_id),
-         updated_at = (NOW() AT TIME ZONE 'UTC')
-     WHERE id = $1
-     RETURNING id`,
-    [id, fullName || null, email || null, did || null, institutionId || null]
+    `UPDATE users SET ${updates.join(', ')} WHERE id = $1 RETURNING id`,
+    params
   );
   if (res.rows.length === 0) return null;
   return findUserById(id);
@@ -177,7 +235,7 @@ async function updateUserRole(id, roleName) {
 
   const res = await query(
     `UPDATE users
-     SET role_id = $2, updated_at = (NOW() AT TIME ZONE 'UTC')
+     SET role_id = $2, updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [id, roleRes.rows[0].id]
@@ -189,7 +247,7 @@ async function updateUserRole(id, roleName) {
 async function updateUserStatus(id, accountStatus) {
   const res = await query(
     `UPDATE users
-     SET account_status = $2, updated_at = (NOW() AT TIME ZONE 'UTC')
+     SET account_status = $2, updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [id, accountStatus]
@@ -200,7 +258,7 @@ async function updateUserStatus(id, accountStatus) {
 
 async function touchLastLogin(id) {
   await query(
-    `UPDATE users SET last_login_at = (NOW() AT TIME ZONE 'UTC'), updated_at = (NOW() AT TIME ZONE 'UTC') WHERE id = $1`,
+    `UPDATE users SET last_login_at = NOW(), updated_at = NOW() WHERE id = $1`,
     [id]
   );
 }
@@ -226,18 +284,103 @@ async function getInstitutionById(id) {
   return res.rows[0] || null;
 }
 
-async function updateInstitution(id, { institutionName, address, logoReference, issuerDid, status }) {
+async function listInstitutions() {
+  const res = await query(`SELECT * FROM institutions ORDER BY created_at ASC`);
+  return res.rows;
+}
+
+async function upsertStudentProfile(userId, institutionId, profile) {
   const res = await query(
-    `UPDATE institutions
-     SET institution_name = COALESCE($2, institution_name),
-         address = COALESCE($3, address),
-         logo_reference = COALESCE($4, logo_reference),
-         issuer_did = COALESCE($5, issuer_did),
-         status = COALESCE($6, status),
-         updated_at = (NOW() AT TIME ZONE 'UTC')
-     WHERE id = $1
+    `INSERT INTO student_profiles (
+       user_id, institution_id, roll_number, registration_number,
+       degree, branch, academic_year, graduation_year, cgpa,
+       father_name, mother_name, gender, aadhaar_masked, photo_reference,
+       medium_of_instruction, exam_month, exam_year, class_division
+     ) VALUES (
+       $1, $2, $3, $4,
+       $5, $6, $7, $8, $9,
+       $10, $11, $12, $13, $14,
+       $15, $16, $17, $18
+     )
+     ON CONFLICT (user_id) DO UPDATE SET
+       institution_id = EXCLUDED.institution_id,
+       roll_number = EXCLUDED.roll_number,
+       registration_number = EXCLUDED.registration_number,
+       degree = EXCLUDED.degree,
+       branch = EXCLUDED.branch,
+       academic_year = EXCLUDED.academic_year,
+       graduation_year = EXCLUDED.graduation_year,
+       cgpa = EXCLUDED.cgpa,
+       father_name = EXCLUDED.father_name,
+       mother_name = EXCLUDED.mother_name,
+       gender = EXCLUDED.gender,
+       aadhaar_masked = EXCLUDED.aadhaar_masked,
+       photo_reference = EXCLUDED.photo_reference,
+       medium_of_instruction = EXCLUDED.medium_of_instruction,
+       exam_month = EXCLUDED.exam_month,
+       exam_year = EXCLUDED.exam_year,
+       class_division = EXCLUDED.class_division,
+       updated_at = NOW()
      RETURNING *`,
-    [id, institutionName || null, address ?? null, logoReference ?? null, issuerDid ?? null, status || null]
+    [
+      userId,
+      institutionId,
+      profile.rollNumber,
+      profile.registrationNumber,
+      profile.degree,
+      profile.branch,
+      profile.academicYear,
+      profile.graduationYear,
+      profile.cgpa,
+      profile.fatherName || '',
+      profile.motherName || '',
+      profile.gender || 'UNSPECIFIED',
+      profile.aadhaarMasked || '',
+      profile.photoReference || '',
+      profile.mediumOfInstruction || 'English',
+      profile.examMonth || '',
+      profile.examYear ?? null,
+      profile.classDivision || '',
+    ]
+  );
+  return res.rows[0];
+}
+
+async function updateInstitution(id, payload) {
+  const fieldMap = {
+    institutionName: 'institution_name',
+    address: 'address',
+    pincode: 'pincode',
+    autonomousStatus: 'autonomous_status',
+    accreditationInfo: 'accreditation_info',
+    affiliatedUniversity: 'affiliated_university',
+    logoReference: 'logo_reference',
+    emblemReference: 'emblem_reference',
+    controllerSignatureReference: 'controller_signature_reference',
+    principalSignatureReference: 'principal_signature_reference',
+    officialSealLeftReference: 'official_seal_left_reference',
+    officialSealRightReference: 'official_seal_right_reference',
+    issuerDid: 'issuer_did',
+    status: 'status',
+  };
+
+  const sets = [];
+  const params = [id];
+  let idx = 2;
+  for (const [jsKey, colName] of Object.entries(fieldMap)) {
+    if (payload[jsKey] !== undefined) {
+      sets.push(`${colName} = $${idx++}`);
+      params.push(payload[jsKey]);
+    }
+  }
+  if (sets.length === 0) {
+    return getInstitutionById(id);
+  }
+  sets.push('updated_at = NOW()');
+
+  const res = await query(
+    `UPDATE institutions SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+    params
   );
   return res.rows[0] || null;
 }
@@ -254,7 +397,9 @@ module.exports = {
   updateUserStatus,
   touchLastLogin,
   listRoles,
+  listInstitutions,
   getPrimaryInstitution,
   getInstitutionById,
+  upsertStudentProfile,
   updateInstitution,
 };

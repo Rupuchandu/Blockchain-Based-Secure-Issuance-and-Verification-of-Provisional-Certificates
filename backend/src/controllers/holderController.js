@@ -3,19 +3,21 @@ const { env } = require('../config/env');
 const { sendSuccess } = require('../utils/response');
 const { generateSecureToken, sha256Hex } = require('../utils/crypto');
 const { NotFoundError, ForbiddenError, BadRequestError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const credentialRepo = require('../repositories/credentialRepository');
 const shareRepo = require('../repositories/shareRepository');
 const auditRepo = require('../repositories/auditRepository');
 
 async function listMyCredentials(req, res, next) {
   try {
-    const { status = '', search = '', page = 1, limit = 20 } = req.query;
+    const { status = '', search = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 20, 50);
     const data = await credentialRepo.listCredentials({
       holderId: req.user.id,
       status,
       search,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Holder credentials retrieved.', data);
   } catch (err) {

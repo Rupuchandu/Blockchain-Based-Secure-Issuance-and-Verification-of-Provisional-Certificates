@@ -206,7 +206,7 @@ async function listFailedVerifications({
             COUNT(*)::int AS attempt_count
      FROM failed_verification_logs fvl
      LEFT JOIN credentials c ON c.id = fvl.credential_id
-     WHERE fvl.created_at >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '7 days'
+     WHERE fvl.created_at >= NOW() - INTERVAL '7 days'
      GROUP BY COALESCE(c.credential_identifier, 'UNRESOLVED')
      HAVING COUNT(*) >= 2
      ORDER BY attempt_count DESC

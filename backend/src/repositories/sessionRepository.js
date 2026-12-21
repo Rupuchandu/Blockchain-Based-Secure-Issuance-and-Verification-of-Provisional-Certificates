@@ -16,11 +16,11 @@ async function createAuthChallenge({ challengeHash, requestReference, intendedRo
 async function consumeAuthChallenge(challengeHash, intendedRole) {
   const res = await query(
     `UPDATE authentication_challenges
-     SET used_at = (NOW() AT TIME ZONE 'UTC')
+     SET used_at = NOW()
      WHERE challenge_hash = $1
        AND intended_role = $2
        AND used_at IS NULL
-       AND expires_at > (NOW() AT TIME ZONE 'UTC')
+       AND expires_at > NOW()
      RETURNING id, request_reference, intended_role, expires_at, used_at`,
     [challengeHash, intendedRole]
   );
@@ -46,22 +46,33 @@ async function findActiveSessionByTokenHash(sessionTokenHash) {
      JOIN roles r ON r.id = u.role_id
      WHERE s.session_token_hash = $1
        AND s.revoked_at IS NULL
-       AND s.expires_at > (NOW() AT TIME ZONE 'UTC')`,
+       AND s.expires_at > NOW()`,
     [sessionTokenHash]
   );
   return res.rows[0] || null;
 }
 
+async function rotateCsrfToken(sessionId, csrfTokenHash) {
+  await query(
+    `UPDATE sessions SET csrf_token_hash = $2, last_activity_at = NOW() WHERE id = $1`,
+    [sessionId, csrfTokenHash]
+  );
+}
+
+async function touchSessionActivity(sessionId) {
+  await query(`UPDATE sessions SET last_activity_at = NOW() WHERE id = $1`, [sessionId]);
+}
+
 async function revokeSessionByTokenHash(sessionTokenHash) {
   await query(
-    `UPDATE sessions SET revoked_at = (NOW() AT TIME ZONE 'UTC') WHERE session_token_hash = $1 AND revoked_at IS NULL`,
+    `UPDATE sessions SET revoked_at = NOW() WHERE session_token_hash = $1 AND revoked_at IS NULL`,
     [sessionTokenHash]
   );
 }
 
 async function revokeAllUserSessions(userId) {
   await query(
-    `UPDATE sessions SET revoked_at = (NOW() AT TIME ZONE 'UTC') WHERE user_id = $1 AND revoked_at IS NULL`,
+    `UPDATE sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
     [userId]
   );
 }
@@ -71,6 +82,8 @@ module.exports = {
   consumeAuthChallenge,
   createSession,
   findActiveSessionByTokenHash,
+  rotateCsrfToken,
+  touchSessionActivity,
   revokeSessionByTokenHash,
   revokeAllUserSessions,
 };

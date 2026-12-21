@@ -100,7 +100,17 @@ export function AdminSettingsPage() {
     try {
       const res = await api.patch('/users/institution', {
         institutionName: institution.institution_name,
+        autonomousStatus: institution.autonomous_status,
+        accreditationInfo: institution.accreditation_info,
+        affiliatedUniversity: institution.affiliated_university,
         address: institution.address,
+        pincode: institution.pincode,
+        logoReference: institution.logo_reference,
+        emblemReference: institution.emblem_reference,
+        controllerSignatureReference: institution.controller_signature_reference,
+        principalSignatureReference: institution.principal_signature_reference,
+        officialSealLeftReference: institution.official_seal_left_reference,
+        officialSealRightReference: institution.official_seal_right_reference,
         issuerDid: institution.issuer_did,
         status: institution.status,
       });
@@ -152,6 +162,77 @@ export function AdminSettingsPage() {
               onChange={(e) => setInstitution({ ...institution, address: e.target.value })}
               className="pc-input w-full px-3.5 py-2"
             />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block mb-1.5">Autonomous Status</label>
+              <input
+                value={institution.autonomous_status || ''}
+                onChange={(e) => setInstitution({ ...institution, autonomous_status: e.target.value })}
+                placeholder="(AUTONOMOUS)"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Pincode</label>
+              <input
+                value={institution.pincode || ''}
+                onChange={(e) => setInstitution({ ...institution, pincode: e.target.value })}
+                placeholder="524004"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Affiliated University</label>
+              <input
+                value={institution.affiliated_university || ''}
+                onChange={(e) => setInstitution({ ...institution, affiliated_university: e.target.value })}
+                placeholder="JNTUA, Ananthapuramu"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block mb-1.5">Accreditation / Approval Line</label>
+            <input
+              value={institution.accreditation_info || ''}
+              onChange={(e) => setInstitution({ ...institution, accreditation_info: e.target.value })}
+              placeholder="(Approved by AICTE, Accredited by NAAC...)"
+              className="pc-input w-full px-3.5 py-2"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+            {[
+              ['logo_reference', 'College Logo (PNG/JPG)'],
+              ['emblem_reference', 'University Emblem (PNG/JPG)'],
+              ['controller_signature_reference', 'CoE Signature (PNG/JPG)'],
+              ['principal_signature_reference', 'Principal Signature (PNG/JPG)'],
+              ['official_seal_left_reference', 'Official Seal Left (PNG/JPG)'],
+              ['official_seal_right_reference', 'CoE Stamp Right (PNG/JPG)'],
+            ].map(([field, label]) => (
+              <div key={field} className="space-y-1">
+                <label className="block text-xs">{label}</label>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (file.size > 1024 * 1024) {
+                      setError(`${label} must be smaller than 1 MB.`);
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => setInstitution((prev) => ({ ...prev, [field]: String(reader.result || '') }));
+                    reader.readAsDataURL(file);
+                  }}
+                  className="pc-input w-full px-2 py-1.5 text-[11px]"
+                />
+                {institution[field] && (
+                  <span className="text-[10px] font-semibold text-[#0B7A60] block">Asset loaded</span>
+                )}
+              </div>
+            ))}
           </div>
           <div>
             <label className="block mb-1.5">Institutional Issuer DID</label>

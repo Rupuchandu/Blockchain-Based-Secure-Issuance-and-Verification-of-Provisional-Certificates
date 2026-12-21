@@ -1,5 +1,6 @@
 const { sendSuccess } = require('../utils/response');
 const { NotFoundError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const credentialRepo = require('../repositories/credentialRepository');
 const idsService = require('../services/blockchain/idsService');
 
@@ -20,12 +21,13 @@ async function getStatus(req, res, next) {
 
 async function listRecords(req, res, next) {
   try {
-    const { operationType = '', operationStatus = '', page = 1, limit = 20 } = req.query;
+    const { operationType = '', operationStatus = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 20, 50);
     const data = await credentialRepo.listBlockchainRecords({
       operationType,
       operationStatus,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Blockchain records retrieved.', data);
   } catch (err) {

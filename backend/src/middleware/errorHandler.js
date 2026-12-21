@@ -11,7 +11,7 @@ function errorHandler(err, req, res, _next) {
     return sendError(res, err.statusCode, err.code, err.message, err.details);
   }
 
-  // Handle PostgreSQL constraint errors cleanly without leaking internal SQL
+  // Handle PostgreSQL constraint and connectivity errors cleanly without leaking internal SQL
   if (err && err.code) {
     if (err.code === '23505') {
       return sendError(res, 409, 'DUPLICATE_RESOURCE', 'A record with the provided unique identifier already exists.');
@@ -19,8 +19,17 @@ function errorHandler(err, req, res, _next) {
     if (err.code === '23503') {
       return sendError(res, 400, 'FOREIGN_KEY_VIOLATION', 'Referenced record does not exist.');
     }
+    if (err.code === '23514') {
+      return sendError(res, 400, 'VALIDATION_ERROR', 'One or more provided values violate database constraints.');
+    }
     if (err.code === '22P02') {
       return sendError(res, 400, 'INVALID_IDENTIFIER', 'Invalid identifier format.');
+    }
+    if (err.code === '22007' || err.code === '22008') {
+      return sendError(res, 400, 'INVALID_DATE', 'Invalid date or timestamp format.');
+    }
+    if (['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', '57P03', '08001', '08006', '3D000'].includes(err.code)) {
+      return sendError(res, 503, 'DATABASE_UNAVAILABLE', 'PostgreSQL database service is currently unavailable.');
     }
   }
 

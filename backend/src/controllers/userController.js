@@ -1,18 +1,23 @@
 const { sendSuccess } = require('../utils/response');
 const { NotFoundError, BadRequestError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
+const { maskAadhaar } = require('../services/credentials/pdfService');
 const userRepo = require('../repositories/userRepository');
 const sessionRepo = require('../repositories/sessionRepository');
 const auditRepo = require('../repositories/auditRepository');
 
 async function listUsers(req, res, next) {
   try {
-    const { search = '', role = '', status = '', page = 1, limit = 10 } = req.query;
+    const { search = '', role = '', status = '', sortBy = 'created_at', sortDir = 'desc' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 10, 50);
     const data = await userRepo.listUsers({
       search,
       role,
       status,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
+      sortBy,
+      sortDir,
     });
     return sendSuccess(res, 200, 'Users retrieved successfully.', data);
   } catch (err) {
@@ -47,9 +52,20 @@ async function createUser(req, res, next) {
       institutionId = primary?.id || null;
     }
 
+    let studentProfile = req.body.studentProfile || null;
+    if (studentProfile) {
+      studentProfile = {
+        ...studentProfile,
+        aadhaarMasked: studentProfile.aadhaarMasked
+          ? maskAadhaar(studentProfile.aadhaarMasked)
+          : maskAadhaar(studentProfile.aadhaarNumber),
+      };
+    }
+
     const user = await userRepo.createUser({
       ...req.body,
       institutionId,
+      studentProfile,
     });
 
     await auditRepo.logEvent({
@@ -179,6 +195,54 @@ async function updateInstitution(req, res, next) {
   }
 }
 
+async function listInstitutions(req, res, next) {
+  try {
+    const items = await userRepo.listInstitutions();
+    return sendSuccess(res, 200, 'Institutions retrieved successfully.', { items });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function upsertStudentProfile(req, res, next) {
+  try {
+    const user = await userRepo.findUserById(req.params.id);
+    if (!user) throw new NotFoundError('User not found.');
+    if (user.role_name !== 'HOLDER') {
+      throw new BadRequestError('Student academic profiles can only be assigned to HOLDER accounts.');
+    }
+
+    let institutionId = user.institution_id;
+    if (!institutionId) {
+      const primary = await userRepo.getPrimaryInstitution();
+      institutionId = primary?.id;
+    }
+    if (!institutionId) {
+      throw new BadRequestError('No active institution found for this student profile.');
+    }
+
+    const studentProfile = await userRepo.upsertStudentProfile(user.id, institutionId, {
+      ...req.body,
+      aadhaarMasked: req.body.aadhaarMasked
+        ? maskAadhaar(req.body.aadhaarMasked)
+        : maskAadhaar(req.body.aadhaarNumber),
+    });
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'STUDENT_PROFILE_UPDATED',
+      resourceType: 'STUDENT_PROFILE',
+      resourceId: studentProfile.id,
+      result: 'SUCCESS',
+      metadata: { holderId: user.id, rollNumber: studentProfile.roll_number },
+    });
+
+    return sendSuccess(res, 200, 'Student academic profile saved successfully.', { studentProfile });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   listUsers,
   listHolders,
@@ -188,6 +252,8 @@ module.exports = {
   updateUserRole,
   updateUserStatus,
   listRoles,
+  listInstitutions,
   getInstitution,
   updateInstitution,
+  upsertStudentProfile,
 };

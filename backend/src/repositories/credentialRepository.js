@@ -5,7 +5,10 @@ async function findCredentialById(id) {
     `SELECT c.*,
             u_issuer.full_name AS issuer_name, u_issuer.email AS issuer_email,
             u_holder.full_name AS holder_name, u_holder.email AS holder_email, u_holder.did AS holder_did,
-            i.institution_name, i.institution_code, i.address AS institution_address, i.logo_reference,
+            i.institution_name, i.institution_code, i.address AS institution_address, i.pincode,
+            i.autonomous_status, i.accreditation_info, i.affiliated_university,
+            i.logo_reference, i.emblem_reference, i.controller_signature_reference,
+            i.principal_signature_reference, i.official_seal_left_reference, i.official_seal_right_reference,
             ct.template_name
      FROM credentials c
      JOIN users u_issuer ON u_issuer.id = c.issuer_id
@@ -43,6 +46,15 @@ async function findByIdempotencyKey(idempotencyKey) {
   return findCredentialById(res.rows[0].id);
 }
 
+const CREDENTIAL_SORT_COLUMNS = Object.freeze({
+  created_at: 'c.created_at',
+  issued_at: 'c.issued_at',
+  expires_at: 'c.expires_at',
+  credential_identifier: 'c.credential_identifier',
+  credential_status: 'c.credential_status',
+  delivery_status: 'c.delivery_status',
+});
+
 async function listCredentials({
   issuerId = null,
   holderId = null,
@@ -52,6 +64,8 @@ async function listCredentials({
   search = '',
   page = 1,
   limit = 10,
+  sortBy = 'created_at',
+  sortDir = 'desc',
 }) {
   const conditions = [];
   const params = [];
@@ -101,6 +115,9 @@ async function listCredentials({
     params
   );
 
+  const sortColumn = CREDENTIAL_SORT_COLUMNS[sortBy] || CREDENTIAL_SORT_COLUMNS.created_at;
+  const sortDirection = String(sortDir).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+
   const rowsRes = await query(
     `SELECT c.*,
             u_issuer.full_name AS issuer_name,
@@ -113,7 +130,7 @@ async function listCredentials({
      JOIN institutions i ON i.id = c.institution_id
      JOIN certificate_templates ct ON ct.id = c.template_id
      ${whereClause}
-     ORDER BY c.created_at DESC
+     ORDER BY ${sortColumn} ${sortDirection}
      LIMIT $${idx} OFFSET $${idx + 1}`,
     [...params, limit, offset]
   );
@@ -126,18 +143,25 @@ async function listCredentials({
   };
 }
 
+async function nextPcNumber() {
+  const res = await query(`SELECT nextval('pc_number_seq')::text AS pc_number`);
+  return res.rows[0]?.pc_number || null;
+}
+
 async function createPendingCredential(data) {
   const res = await query(
     `INSERT INTO credentials (
       credential_identifier, template_id, template_version, issuer_id, holder_id, institution_id,
       issuer_did, schema_reference, credential_definition_reference, credential_hash,
       credential_reference, credential_claims, template_snapshot, idempotency_key,
-      issued_at, expires_at, credential_status, delivery_status
+      issued_at, expires_at, credential_status, delivery_status,
+      pc_number, barcode_value, exam_month, exam_year, class_division, medium_of_instruction
     ) VALUES (
       $1, $2, $3, $4, $5, $6,
       $7, $8, $9, $10,
       $11, $12, $13, $14,
-      $15, $16, $17, $18
+      $15, $16, $17, $18,
+      $19, $20, $21, $22, $23, $24
     )
     RETURNING id`,
     [
@@ -159,6 +183,12 @@ async function createPendingCredential(data) {
       data.expiresAt,
       data.credentialStatus || 'ISSUANCE_PENDING',
       data.deliveryStatus || 'PENDING',
+      data.pcNumber || null,
+      data.barcodeValue || data.credentialIdentifier,
+      data.examMonth || null,
+      data.examYear ?? null,
+      data.classDivision || null,
+      data.mediumOfInstruction || null,
     ]
   );
   return findCredentialById(res.rows[0].id);
@@ -168,9 +198,12 @@ async function finalizeCredentialIssuance(id, {
   credentialReference,
   schemaReference,
   credentialDefinitionReference,
+  credentialHash,
   credentialClaims,
   credentialStatus,
   deliveryStatus,
+  pdfStorageReference,
+  pdfSha256Hash,
   ledgerRecord,
 }) {
   return withTransaction(async (client) => {
@@ -179,19 +212,25 @@ async function finalizeCredentialIssuance(id, {
        SET credential_reference = COALESCE($2, credential_reference),
            schema_reference = COALESCE($3, schema_reference),
            credential_definition_reference = COALESCE($4, credential_definition_reference),
-           credential_claims = COALESCE($5, credential_claims),
-           credential_status = $6,
-           delivery_status = $7,
-           updated_at = (NOW() AT TIME ZONE 'UTC')
+           credential_hash = COALESCE($5, credential_hash),
+           credential_claims = COALESCE($6, credential_claims),
+           credential_status = $7,
+           delivery_status = $8,
+           pdf_storage_reference = COALESCE($9, pdf_storage_reference),
+           pdf_sha256_hash = COALESCE($10, pdf_sha256_hash),
+           updated_at = NOW()
        WHERE id = $1`,
       [
         id,
         credentialReference || null,
         schemaReference || null,
         credentialDefinitionReference || null,
+        credentialHash || null,
         credentialClaims ? JSON.stringify(credentialClaims) : null,
         credentialStatus,
         deliveryStatus,
+        pdfStorageReference || null,
+        pdfSha256Hash || null,
       ]
     );
 
@@ -216,7 +255,7 @@ async function updateCredentialDelivery(id, { credentialStatus, deliveryStatus }
     `UPDATE credentials
      SET credential_status = COALESCE($2, credential_status),
          delivery_status = $3,
-         updated_at = (NOW() AT TIME ZONE 'UTC')
+         updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [id, credentialStatus || null, deliveryStatus]
@@ -230,7 +269,7 @@ async function revokeCredential(id, ledgerRecord) {
     await client.query(
       `UPDATE credentials
        SET credential_status = 'REVOKED',
-           updated_at = (NOW() AT TIME ZONE 'UTC')
+           updated_at = NOW()
        WHERE id = $1`,
       [id]
     );
@@ -321,6 +360,7 @@ module.exports = {
   findCredentialById,
   findCredentialByIdentifier,
   findByIdempotencyKey,
+  nextPcNumber,
   listCredentials,
   createPendingCredential,
   finalizeCredentialIssuance,

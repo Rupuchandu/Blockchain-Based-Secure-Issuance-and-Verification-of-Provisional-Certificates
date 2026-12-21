@@ -1,11 +1,16 @@
 const fs = require('fs');
 const path = require('path');
+const { env } = require('./env');
 const { getPool } = require('./db');
 
 async function runSeeds() {
   const pool = getPool();
   const includeDev = process.argv.includes('--dev');
   const seedsDir = path.resolve(__dirname, '../../../database/seeds');
+
+  if (includeDev && env.nodeEnv === 'production') {
+    throw new Error('Refusing to run development seed data in production.');
+  }
 
   const rolesSeed = fs.readFileSync(path.join(seedsDir, '001_roles.sql'), 'utf8');
   await pool.query(rolesSeed);
@@ -43,9 +48,6 @@ async function runSeeds() {
   }
 
   if (includeDev) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('Refusing to run development seed data in production.');
-    }
     const devSeed = fs.readFileSync(path.join(seedsDir, '002_dev_data.sql'), 'utf8');
     await pool.query(devSeed);
     console.log('Development-only sample seed data applied.');
@@ -55,6 +57,6 @@ async function runSeeds() {
 }
 
 runSeeds().catch((err) => {
-  console.error('Seeding failed:', err);
+  console.error('Seeding failed:', err.message);
   process.exit(1);
 });

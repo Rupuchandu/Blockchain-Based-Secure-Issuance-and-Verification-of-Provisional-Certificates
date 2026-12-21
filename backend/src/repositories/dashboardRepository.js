@@ -3,21 +3,33 @@ const { query } = require('../config/db');
 async function getAdminDashboardData(rangeDays = 30) {
   const days = [7, 30, 90].includes(Number(rangeDays)) ? Number(rangeDays) : 30;
 
-  const [statsRes, activityRes, issuanceRes, failureDistRes, recentCertsRes] = await Promise.all([
+  const [statsRes, usersByRoleRes, activityRes, issuanceRes, failureDistRes, recentCertsRes, recentActivitiesRes] = await Promise.all([
     query(`
       SELECT
         (SELECT COUNT(*)::int FROM credentials) AS total_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE credential_status IN ('ISSUED', 'DELIVERED')) AS issued_certificates,
         (SELECT COUNT(*)::int FROM verification_logs WHERE verification_status = 'VALID') AS verified_certificates,
         (SELECT COUNT(*)::int FROM failed_verification_logs) AS failed_verifications,
-        (SELECT COUNT(*)::int FROM users) AS total_users
+        (SELECT COUNT(*)::int FROM users) AS total_users,
+        (SELECT COUNT(*)::int FROM users u JOIN roles r ON r.id = u.role_id WHERE r.role_name = 'ISSUER') AS total_issuers,
+        (SELECT COUNT(*)::int FROM users u JOIN roles r ON r.id = u.role_id WHERE r.role_name = 'HOLDER') AS total_holders,
+        (SELECT COUNT(*)::int FROM institutions) AS total_institutions,
+        (SELECT COUNT(*)::int FROM certificate_templates) AS total_templates
+    `),
+    query(`
+      SELECT r.role_name, COUNT(u.id)::int AS count
+      FROM roles r
+      LEFT JOIN users u ON u.role_id = r.id
+      GROUP BY r.role_name
+      ORDER BY r.role_name ASC
     `),
     query(
       `SELECT TO_CHAR(d::date, 'YYYY-MM-DD') AS day,
               COUNT(vl.id) FILTER (WHERE vl.verification_status = 'VALID')::int AS valid_count,
               COUNT(vl.id) FILTER (WHERE vl.verification_status <> 'VALID')::int AS failed_count
        FROM generate_series(
-         (NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1) * INTERVAL '1 day',
-         (NOW() AT TIME ZONE 'UTC')::date,
+         NOW()::date - ($1::int - 1) * INTERVAL '1 day',
+         NOW()::date,
          INTERVAL '1 day'
        ) AS d
        LEFT JOIN verification_logs vl
@@ -30,8 +42,8 @@ async function getAdminDashboardData(rangeDays = 30) {
       `SELECT TO_CHAR(d::date, 'YYYY-MM-DD') AS day,
               COUNT(c.id)::int AS issued_count
        FROM generate_series(
-         (NOW() AT TIME ZONE 'UTC')::date - ($1::int - 1) * INTERVAL '1 day',
-         (NOW() AT TIME ZONE 'UTC')::date,
+         NOW()::date - ($1::int - 1) * INTERVAL '1 day',
+         NOW()::date,
          INTERVAL '1 day'
        ) AS d
        LEFT JOIN credentials c
@@ -43,7 +55,7 @@ async function getAdminDashboardData(rangeDays = 30) {
     query(
       `SELECT failure_category, COUNT(*)::int AS count
        FROM failed_verification_logs
-       WHERE created_at >= (NOW() AT TIME ZONE 'UTC') - ($1::int * INTERVAL '1 day')
+       WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
        GROUP BY failure_category
        ORDER BY count DESC`,
       [days]
@@ -59,15 +71,25 @@ async function getAdminDashboardData(rangeDays = 30) {
        ORDER BY c.created_at DESC
        LIMIT 8`
     ),
+    query(
+      `SELECT a.id, a.action, a.resource_type, a.resource_id, a.result, a.created_at,
+              u.full_name AS actor_name, u.email AS actor_email
+       FROM audit_logs a
+       LEFT JOIN users u ON u.id = a.user_id
+       ORDER BY a.created_at DESC
+       LIMIT 10`
+    ),
   ]);
 
   return {
     stats: statsRes.rows[0],
+    usersByRole: usersByRoleRes.rows,
     rangeDays: days,
     verificationActivity: activityRes.rows,
     issuanceTrend: issuanceRes.rows,
     failureDistribution: failureDistRes.rows,
     recentCertificates: recentCertsRes.rows,
+    recentActivities: recentActivitiesRes.rows,
   };
 }
 
@@ -77,8 +99,12 @@ async function getIssuerDashboardData(issuerId) {
       `SELECT
         COUNT(*)::int AS total_issued,
         COUNT(*) FILTER (WHERE credential_status IN ('ISSUED', 'DELIVERED'))::int AS active_credentials,
+        COUNT(*) FILTER (WHERE credential_status = 'ISSUANCE_PENDING')::int AS pending_issuance,
         COUNT(*) FILTER (WHERE delivery_status = 'PENDING')::int AS pending_delivery,
-        COUNT(*) FILTER (WHERE credential_status IN ('EXPIRED', 'REVOKED'))::int AS expired_or_revoked
+        COUNT(*) FILTER (WHERE delivery_status = 'DELIVERED')::int AS delivered_credentials,
+        COUNT(*) FILTER (WHERE delivery_status = 'FAILED')::int AS failed_deliveries,
+        COUNT(*) FILTER (WHERE credential_status IN ('EXPIRED', 'REVOKED'))::int AS expired_or_revoked,
+        (SELECT COUNT(*)::int FROM certificate_templates WHERE created_by = $1) AS total_templates
        FROM credentials
        WHERE issuer_id = $1`,
       [issuerId]
@@ -108,8 +134,8 @@ async function getIssuerDashboardData(issuerId) {
       `SELECT TO_CHAR(d::date, 'YYYY-MM-DD') AS day,
               COUNT(c.id)::int AS issued_count
        FROM generate_series(
-         (NOW() AT TIME ZONE 'UTC')::date - INTERVAL '13 days',
-         (NOW() AT TIME ZONE 'UTC')::date,
+         NOW()::date - INTERVAL '13 days',
+         NOW()::date,
          INTERVAL '1 day'
        ) AS d
        LEFT JOIN credentials c
@@ -133,14 +159,15 @@ async function getHolderDashboardData(holderId) {
     query(
       `SELECT
         (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1) AS total_certificates,
-        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status IN ('ISSUED', 'DELIVERED') AND (expires_at IS NULL OR expires_at > (NOW() AT TIME ZONE 'UTC'))) AS active_certificates,
-        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND (credential_status = 'EXPIRED' OR (expires_at IS NOT NULL AND expires_at <= (NOW() AT TIME ZONE 'UTC')))) AS expired_certificates,
-        (SELECT COUNT(*)::int FROM credential_shares WHERE holder_id = $1 AND is_active = TRUE AND expires_at > (NOW() AT TIME ZONE 'UTC')) AS active_sharing_links`,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status IN ('ISSUED', 'DELIVERED') AND (expires_at IS NULL OR expires_at > NOW())) AS active_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND (credential_status = 'EXPIRED' OR (expires_at IS NOT NULL AND expires_at <= NOW()))) AS expired_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status = 'REVOKED') AS revoked_certificates,
+        (SELECT COUNT(*)::int FROM credential_shares WHERE holder_id = $1 AND is_active = TRUE AND expires_at > NOW()) AS active_sharing_links`,
       [holderId]
     ),
     query(
       `SELECT c.id, c.credential_identifier, c.issued_at, c.expires_at, c.credential_status, c.delivery_status,
-              c.credential_claims, i.institution_name, ct.template_name
+              c.credential_claims, c.template_snapshot, i.institution_name, ct.template_name
        FROM credentials c
        JOIN institutions i ON i.id = c.institution_id
        JOIN certificate_templates ct ON ct.id = c.template_id

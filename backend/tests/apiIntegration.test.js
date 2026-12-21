@@ -261,16 +261,17 @@ function createMockPool() {
         c.credential_reference = params[1] || c.credential_reference;
         c.schema_reference = params[2] || c.schema_reference;
         c.credential_definition_reference = params[3] || c.credential_definition_reference;
-        if (params[4]) c.credential_claims = JSON.parse(params[4]);
-        c.credential_status = params[5];
-        c.delivery_status = params[6];
+        c.credential_hash = params[4] || c.credential_hash;
+        if (params[5]) c.credential_claims = JSON.parse(params[5]);
+        c.credential_status = params[6];
+        c.delivery_status = params[7];
       }
       return { rows: [] };
     }
 
-    if (sql.includes('UPDATE credentials SET credential_hash = $2 WHERE id = $1')) {
-      const c = state.credentials.find((x) => x.id === params[0]);
-      if (c) c.credential_hash = params[1];
+    if (sql.includes('UPDATE sessions SET csrf_token_hash')) {
+      const s = state.sessions.find((x) => x.id === params[0]);
+      if (s) s.csrf_token_hash = params[1];
       return { rows: [] };
     }
 
@@ -621,5 +622,75 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.equal(tamperedVerify.status, 200);
     assert.equal(tamperedVerify.body.data.verificationStatus, 'INVALID_TAMPERED');
     assert.equal(tamperedVerify.body.data.integrityStatus, 'INVALID');
+
+    // 9. Session restore rotates CSRF token via sessionRepository and logout clears session
+    const sessionRes = await request(app)
+      .get('/api/v1/auth/session')
+      .set('Cookie', holderAuth.cookie);
+    assert.equal(sessionRes.status, 200);
+    assert.equal(sessionRes.body.data.authenticated, true);
+    assert.ok(sessionRes.body.data.csrfToken);
+
+    const logoutRes = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Cookie', holderAuth.cookie)
+      .set('X-CSRF-Token', sessionRes.body.data.csrfToken)
+      .send({});
+    assert.equal(logoutRes.status, 200);
+  });
+
+  it('rejects forged publicKeyPem in dev_mock credential verification', async () => {
+    const crypto = require('node:crypto');
+    const issuerAuth = await loginAs('ISSUER', 'issuer@nit.edu');
+    const verifierAuth = await loginAs('VERIFIER', 'verifier@techcorp.example');
+
+    const issueRes = await request(app)
+      .post('/api/v1/credentials/issue')
+      .set('Cookie', issuerAuth.cookie)
+      .set('X-CSRF-Token', issuerAuth.csrfToken)
+      .send({
+        templateId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        holderId: '10000000-0000-4000-8000-000000000003',
+        studentName: 'Aarav Patel',
+        rollNumber: '2022CS1042',
+        registrationNumber: 'REG-2022-88410',
+        degree: 'Bachelor of Technology',
+        branch: 'Computer Science & Engineering',
+        academicYear: '2022-2026',
+        graduationYear: 2026,
+        cgpa: 9.18,
+      });
+    assert.equal(issueRes.status, 201);
+    const cred = issueRes.body.data.credential;
+
+    const { publicKey: roguePub, privateKey: roguePriv } = crypto.generateKeyPairSync('ed25519');
+    const forgedSig = crypto.sign(null, Buffer.from('forged', 'utf8'), roguePriv).toString('base64');
+
+    const verifyForged = await request(app)
+      .post('/api/v1/verification/presentation')
+      .set('Cookie', verifierAuth.cookie)
+      .set('X-CSRF-Token', verifierAuth.csrfToken)
+      .send({
+        credentialIdentifier: cred.credential_identifier,
+        presentedProof: {
+          type: 'IndyAnonCredsSimulatedEd25519',
+          signatureValue: forgedSig,
+          publicKeyPem: roguePub.export({ type: 'spki', format: 'pem' }),
+        },
+      });
+    assert.equal(verifyForged.status, 200);
+    assert.equal(verifyForged.body.data.verificationStatus, 'INVALID_INVALID_PROOF');
+    assert.equal(verifyForged.body.data.signatureStatus, 'INVALID');
+  });
+
+  it('rejects unknown credential identifiers with INVALID_NOT_FOUND', async () => {
+    const verifierAuth = await loginAs('VERIFIER', 'verifier@techcorp.example');
+    const res = await request(app)
+      .post('/api/v1/verification/presentation')
+      .set('Cookie', verifierAuth.cookie)
+      .set('X-CSRF-Token', verifierAuth.csrfToken)
+      .send({ credentialIdentifier: 'CERT-9999-DOESNOTEXIST' });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.verificationStatus, 'INVALID_NOT_FOUND');
   });
 });
