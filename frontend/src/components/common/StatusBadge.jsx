@@ -15,6 +15,7 @@ const STYLE_MAP = {
   VERIFICATION_UNAVAILABLE: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   UNAVAILABLE: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   SUSPENDED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
+  REJECTED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   EXPIRED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   REVOKED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   FAILED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',

@@ -6,12 +6,14 @@ import { DashboardHeroBanner, SectionCard } from '../../components/common/Dashbo
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { IssuanceTrendChart } from '../../components/charts/Charts';
+import { TemplatePreviewModal } from '../../components/certificates/TemplatePreviewModal';
 import { IconAlert, IconCertificate, IconDocumentCheck, IconShare } from '../../components/common/Icons';
 
 export function IssuerDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [previewTpl, setPreviewTpl] = useState(null);
 
   useEffect(() => {
     api
@@ -99,17 +101,18 @@ export function IssuerDashboard() {
               <p className="text-xs text-[#5F7A78]">No templates created yet.</p>
             ) : (
               data.recentTemplates.map((tpl) => (
-                <Link
+                <button
                   key={tpl.id}
-                  to={`/issuer/templates/${tpl.id}/edit`}
-                  className="block p-3.5 rounded-[14px] bg-[#EEF5F2]/60 border border-[#D6E5E0] hover:bg-[#DCF5EE]/50 transition"
+                  type="button"
+                  onClick={() => setPreviewTpl(tpl)}
+                  className="w-full text-left block p-3.5 rounded-[14px] bg-[#EEF5F2]/60 border border-[#D6E5E0] hover:bg-[#DCF5EE]/50 transition"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold text-[#0D2B2C] truncate">{tpl.template_name}</p>
                     <StatusBadge value={tpl.status} />
                   </div>
-                  <p className="text-xs text-[#5F7A78] mt-1">Version {tpl.version}</p>
-                </Link>
+                  <p className="text-xs text-[#5F7A78] mt-1">Version {tpl.version} • Click for Quick View</p>
+                </button>
               ))
             )}
           </div>
@@ -142,6 +145,8 @@ export function IssuerDashboard() {
           ]}
         />
       </div>
+
+      <TemplatePreviewModal template={previewTpl} onClose={() => setPreviewTpl(null)} />
     </div>
   );
 }

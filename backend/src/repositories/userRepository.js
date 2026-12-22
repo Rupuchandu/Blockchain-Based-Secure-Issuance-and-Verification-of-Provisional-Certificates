@@ -4,10 +4,13 @@ async function findUserById(id) {
   const res = await query(
     `SELECT u.id, u.full_name, u.email, u.did, u.role_id, r.role_name, u.institution_id,
             i.institution_name, i.institution_code, i.issuer_did,
-            u.account_status, u.created_at, u.updated_at, u.last_login_at
+            u.account_status, u.created_at, u.updated_at, u.last_login_at,
+            vp.mobile_number, vp.organization_name, vp.organization_type, vp.designation,
+            vp.organization_address, vp.organization_website
      FROM users u
      JOIN roles r ON r.id = u.role_id
      LEFT JOIN institutions i ON i.id = u.institution_id
+     LEFT JOIN verifier_profiles vp ON vp.user_id = u.id
      WHERE u.id = $1`,
     [id]
   );
@@ -36,6 +39,89 @@ async function findUserByEmail(email) {
     [email]
   );
   return res.rows[0] || null;
+}
+
+async function findActiveUserByEmailAndRole(email, roleName) {
+  const res = await query(
+    `SELECT u.id, u.full_name, u.email, u.did, u.role_id, r.role_name, u.institution_id,
+            i.institution_name, u.account_status, u.last_login_at
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     LEFT JOIN institutions i ON i.id = u.institution_id
+     WHERE LOWER(u.email) = LOWER($1) AND r.role_name = $2`,
+    [email, roleName]
+  );
+  return res.rows[0] || null;
+}
+
+async function findAdminByEmailWithPassword(email) {
+  const res = await query(
+    `SELECT u.id, u.full_name, u.email, u.did, u.role_id, r.role_name, u.institution_id,
+            i.institution_name, u.account_status, u.password_hash
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     LEFT JOIN institutions i ON i.id = u.institution_id
+     WHERE LOWER(u.email) = LOWER($1) AND r.role_name = 'ADMIN'`,
+    [email]
+  );
+  return res.rows[0] || null;
+}
+
+async function findVerifierByEmailWithPassword(email) {
+  const res = await query(
+    `SELECT u.id, u.full_name, u.email, u.did, u.role_id, r.role_name, u.institution_id,
+            i.institution_name, u.account_status, u.password_hash
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     LEFT JOIN institutions i ON i.id = u.institution_id
+     WHERE LOWER(u.email) = LOWER($1) AND r.role_name = 'VERIFIER'`,
+    [email]
+  );
+  return res.rows[0] || null;
+}
+
+async function createPendingVerifier({ fullName, email, passwordHash, profile }) {
+  return withTransaction(async (client) => {
+    const roleRes = await client.query(`SELECT id FROM roles WHERE role_name = 'VERIFIER'`);
+    if (roleRes.rows.length === 0) {
+      throw new Error('VERIFIER role not seeded.');
+    }
+    const userRes = await client.query(
+      `INSERT INTO users (full_name, email, role_id, institution_id, account_status, password_hash)
+       VALUES ($1, $2, $3, NULL, 'PENDING', $4)
+       RETURNING id, full_name, email, account_status, created_at`,
+      [fullName, email, roleRes.rows[0].id, passwordHash]
+    );
+    const user = userRes.rows[0];
+
+    await client.query(
+      `INSERT INTO verifier_profiles (
+         user_id, mobile_number, organization_name, organization_type,
+         designation, organization_address, organization_website
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        user.id,
+        profile.mobileNumber || '',
+        profile.organizationName,
+        profile.organizationType,
+        profile.designation,
+        profile.organizationAddress || '',
+        profile.organizationWebsite || '',
+      ]
+    );
+
+    return user;
+  });
+}
+
+async function listActiveAdminIds() {
+  const res = await query(
+    `SELECT u.id
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     WHERE r.role_name = 'ADMIN' AND u.account_status = 'ACTIVE'`
+  );
+  return res.rows.map((r) => r.id);
 }
 
 const USER_SORT_COLUMNS = Object.freeze({
@@ -94,11 +180,14 @@ async function listUsers({
   const rowsRes = await query(
     `SELECT u.id, u.full_name, u.email, u.did, r.role_name, u.institution_id,
             i.institution_name, u.account_status, u.created_at, u.updated_at, u.last_login_at,
-            sp.roll_number, sp.registration_number, sp.degree, sp.branch, sp.academic_year, sp.graduation_year, sp.cgpa
+            sp.roll_number, sp.registration_number, sp.degree, sp.branch, sp.academic_year, sp.graduation_year, sp.cgpa,
+            vp.mobile_number, vp.organization_name, vp.organization_type, vp.designation,
+            vp.organization_address, vp.organization_website
      FROM users u
      JOIN roles r ON r.id = u.role_id
      LEFT JOIN institutions i ON i.id = u.institution_id
      LEFT JOIN student_profiles sp ON sp.user_id = u.id
+     LEFT JOIN verifier_profiles vp ON vp.user_id = u.id
      ${whereClause}
      ORDER BY ${sortColumn} ${sortDirection}
      LIMIT $${idx} OFFSET $${idx + 1}`,
@@ -385,10 +474,25 @@ async function updateInstitution(id, payload) {
   return res.rows[0] || null;
 }
 
+async function markVerifierReviewed(userId, reviewerId) {
+  await query(
+    `UPDATE verifier_profiles
+     SET reviewed_by = $2, reviewed_at = NOW(), updated_at = NOW()
+     WHERE user_id = $1`,
+    [userId, reviewerId]
+  );
+}
+
 module.exports = {
   findUserById,
   findUserByDidAndRole,
   findUserByEmail,
+  findActiveUserByEmailAndRole,
+  findAdminByEmailWithPassword,
+  findVerifierByEmailWithPassword,
+  createPendingVerifier,
+  listActiveAdminIds,
+  markVerifierReviewed,
   listUsers,
   listHolders,
   createUser,

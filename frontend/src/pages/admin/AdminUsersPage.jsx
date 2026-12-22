@@ -209,7 +209,9 @@ export function AdminUsersPage() {
             className="pc-input px-3.5 py-2"
           >
             <option value="">All Statuses</option>
+            <option value="PENDING">PENDING</option>
             <option value="ACTIVE">ACTIVE</option>
+            <option value="REJECTED">REJECTED</option>
             <option value="INACTIVE">INACTIVE</option>
             <option value="SUSPENDED">SUSPENDED</option>
           </select>
@@ -228,6 +230,14 @@ export function AdminUsersPage() {
                 <div>
                   <p className="font-semibold text-[#0D2B2C]">{u.full_name}</p>
                   <p className="text-xs text-[#5F7A78]">{u.email}</p>
+                  {u.organization_name && (
+                    <p className="text-[11px] text-[#0D3B3D] mt-0.5">
+                      {u.organization_name}
+                      {u.organization_type ? ` • ${u.organization_type}` : ''}
+                      {u.designation ? ` • ${u.designation}` : ''}
+                      {u.mobile_number ? ` • ${u.mobile_number}` : ''}
+                    </p>
+                  )}
                 </div>
               ),
             },
@@ -266,7 +276,24 @@ export function AdminUsersPage() {
               key: 'actions',
               label: 'Actions',
               render: (u) =>
-                u.account_status === 'ACTIVE' ? (
+                u.account_status === 'PENDING' ? (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStatusModal({ user: u, nextStatus: 'ACTIVE' })}
+                      className="text-xs font-bold text-[#0B7A60] hover:underline"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStatusModal({ user: u, nextStatus: 'REJECTED' })}
+                      className="text-xs font-bold text-[#C2401F] hover:underline"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                ) : u.account_status === 'ACTIVE' ? (
                   <button
                     type="button"
                     onClick={() => setStatusModal({ user: u, nextStatus: 'INACTIVE' })}

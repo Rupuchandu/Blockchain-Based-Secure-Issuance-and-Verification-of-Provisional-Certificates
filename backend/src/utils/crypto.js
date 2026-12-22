@@ -74,6 +74,28 @@ function timingSafeEqualHex(a, b) {
   return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (typeof password !== 'string' || typeof storedHash !== 'string') {
+    return false;
+  }
+  const parts = storedHash.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') {
+    return false;
+  }
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) {
+    return false;
+  }
+  const derivedHex = crypto.scryptSync(password, salt, 64).toString('hex');
+  return timingSafeEqualHex(derivedHex, expectedHex);
+}
+
 module.exports = {
   canonicalize,
   canonicalStringify,
@@ -82,4 +104,6 @@ module.exports = {
   buildCanonicalCredentialPayload,
   hashCredentialClaims,
   timingSafeEqualHex,
+  hashPassword,
+  verifyPassword,
 };

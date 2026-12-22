@@ -23,7 +23,7 @@ r_holder AS (SELECT id FROM roles WHERE role_name = 'HOLDER' LIMIT 1),
 r_verifier AS (SELECT id FROM roles WHERE role_name = 'VERIFIER' LIMIT 1)
 INSERT INTO users (full_name, email, did, role_id, institution_id, account_status)
 VALUES
-  ('Dr. Rajesh Kumar (Dev Admin)', 'admin@nit.edu', 'did:indy:bcovrin:test:DevAdminDid000000000001', (SELECT id FROM r_admin), (SELECT id FROM inst), 'ACTIVE'),
+  ('System Administrator', 'admin@nit.edu', 'did:indy:bcovrin:test:DevAdminDid000000000001', (SELECT id FROM r_admin), (SELECT id FROM inst), 'ACTIVE'),
   ('Prof. Anita Sharma (Dev Issuer)', 'issuer@nit.edu', 'did:indy:bcovrin:test:DevIssuerNIT001Did987654321', (SELECT id FROM r_issuer), (SELECT id FROM inst), 'ACTIVE'),
   ('Aarav Patel (Dev Student)', 'aarav.patel@nit.edu', 'did:indy:bcovrin:test:DevHolderDid000000000003', (SELECT id FROM r_holder), (SELECT id FROM inst), 'ACTIVE'),
   ('Sneha Reddy (Dev Student)', 'sneha.reddy@nit.edu', 'did:indy:bcovrin:test:DevHolderDid000000000005', (SELECT id FROM r_holder), (SELECT id FROM inst), 'ACTIVE'),

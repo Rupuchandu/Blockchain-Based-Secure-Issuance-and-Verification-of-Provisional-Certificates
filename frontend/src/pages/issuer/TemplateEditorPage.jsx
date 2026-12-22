@@ -8,10 +8,10 @@ import { PageHeader } from '../../components/common/DashboardPrimitives';
 
 const DEFAULT_CONFIG = {
   certificateTitle: 'Provisional Degree Certificate',
-  institutionName: 'National Institute of Technology',
-  institutionAddress: 'Academic Campus, Sector 12, Tech City 560001',
+  institutionName: '',
+  institutionAddress: '',
   institutionLogo: '',
-  issuerName: 'Prof. Anita Sharma',
+  issuerName: '',
   issuerDesignation: 'Controller of Examinations',
   signatureLabel: 'Controller of Examinations',
   validityMonths: 12,

@@ -4,14 +4,15 @@ import { api } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
-import { ConfirmDialog, Modal } from '../../components/common/Modal';
-import { CertificatePreview } from '../../components/certificates/CertificatePreview';
+import { ConfirmDialog } from '../../components/common/Modal';
+import { TemplatePreviewModal } from '../../components/certificates/TemplatePreviewModal';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
 
 export function IssuerTemplatesPage() {
-  const [data, setData] = useState({ items: [], total: 0, page: 1, limit: 20 });
+  const [data, setData] = useState({ items: [], total: 0, page: 1, limit: 15 });
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -22,7 +23,7 @@ export function IssuerTemplatesPage() {
   const loadTemplates = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ page: String(page), limit: '15' });
       if (search.trim()) params.set('search', search.trim());
       if (status) params.set('status', status);
       const res = await api.get(`/templates?${params}`);
@@ -32,7 +33,7 @@ export function IssuerTemplatesPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, status]);
+  }, [page, search, status]);
 
   useEffect(() => {
     loadTemplates();
@@ -87,13 +88,19 @@ export function IssuerTemplatesPage() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
             placeholder="Search templates..."
             className="pc-input px-3.5 py-2 w-full sm:w-64"
           />
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setStatus(e.target.value);
+            }}
             className="pc-input px-3.5 py-2"
           >
             <option value="">All Statuses</option>
@@ -106,15 +113,23 @@ export function IssuerTemplatesPage() {
         <DataTable
           loading={loading}
           rows={data.items}
+          pagination={{ page: data.page, limit: data.limit, total: data.total }}
+          onPageChange={setPage}
           columns={[
             {
               key: 'template_name',
               label: 'Template Name',
               render: (t) => (
-                <div>
-                  <p className="font-semibold text-[#0D2B2C]">{t.template_name}</p>
+                <button
+                  type="button"
+                  onClick={() => setPreviewTpl(t)}
+                  className="text-left group"
+                >
+                  <p className="font-semibold text-[#0D2B2C] group-hover:text-[#0B7A60] group-hover:underline">
+                    {t.template_name}
+                  </p>
                   <p className="text-xs text-[#5F7A78] line-clamp-1">{t.description}</p>
-                </div>
+                </button>
               ),
             },
             { key: 'version', label: 'Version', render: (t) => `v${t.version}` },
@@ -134,7 +149,7 @@ export function IssuerTemplatesPage() {
                     onClick={() => setPreviewTpl(t)}
                     className="text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
                   >
-                    Preview
+                    Quick View
                   </button>
                   <Link to={`/issuer/templates/${t.id}/edit`} className="text-[#0D2B2C] hover:text-[#0B7A60]">
                     Edit
@@ -163,14 +178,7 @@ export function IssuerTemplatesPage() {
         />
       </div>
 
-      <Modal
-        open={Boolean(previewTpl)}
-        onClose={() => setPreviewTpl(null)}
-        title={`Template Preview — ${previewTpl?.template_name || ''}`}
-        maxWidth="max-w-3xl"
-      >
-        {previewTpl && <CertificatePreview config={previewTpl.template_configuration || {}} />}
-      </Modal>
+      <TemplatePreviewModal template={previewTpl} onClose={() => setPreviewTpl(null)} />
 
       <ConfirmDialog
         open={Boolean(archiveTarget)}

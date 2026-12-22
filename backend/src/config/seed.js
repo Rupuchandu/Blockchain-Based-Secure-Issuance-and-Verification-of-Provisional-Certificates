@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { env } = require('./env');
 const { getPool } = require('./db');
+const { hashPassword } = require('../utils/crypto');
 
 async function runSeeds() {
   const pool = getPool();
@@ -50,6 +51,24 @@ async function runSeeds() {
   if (includeDev) {
     const devSeed = fs.readFileSync(path.join(seedsDir, '002_dev_data.sql'), 'utf8');
     await pool.query(devSeed);
+
+    // Ensure default development ADMIN account uses admin@nit.edu / scrypt-hashed password
+    const devAdminEmail = process.env.BOOTSTRAP_ADMIN_EMAIL && process.env.BOOTSTRAP_ADMIN_EMAIL !== 'admin@institution.edu'
+      ? process.env.BOOTSTRAP_ADMIN_EMAIL
+      : 'admin@nit.edu';
+    const devAdminPassword = process.env.BOOTSTRAP_ADMIN_PASSWORD || 'Admin@123';
+    const devAdminHash = hashPassword(devAdminPassword);
+    await pool.query(
+      `UPDATE users u
+       SET email = $1,
+           password_hash = $2,
+           updated_at = NOW()
+       FROM roles r
+       WHERE u.role_id = r.id
+         AND r.role_name = 'ADMIN'
+         AND (LOWER(u.email) = LOWER($1) OR LOWER(u.email) = 'admin@gmail.com')`,
+      [devAdminEmail, devAdminHash]
+    );
     console.log('Development-only sample seed data applied.');
   }
 

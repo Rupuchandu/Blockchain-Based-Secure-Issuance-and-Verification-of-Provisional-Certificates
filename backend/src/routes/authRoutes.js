@@ -2,7 +2,15 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { env } = require('../config/env');
 const { authenticateSession, validateRequest } = require('../middleware/authMiddleware');
-const { challengeSchema, verifyProofSchema, devWalletSignSchema } = require('../validators/schemas');
+const {
+  challengeSchema,
+  adminLoginSchema,
+  checkEmailChallengeSchema,
+  verifierLoginSchema,
+  verifierRegisterSchema,
+  verifyProofSchema,
+  devWalletSignSchema,
+} = require('../validators/schemas');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
@@ -19,6 +27,10 @@ const authLimiter = rateLimit({
   },
 });
 
+router.post('/admin-login', authLimiter, validateRequest(adminLoginSchema), authController.adminLogin);
+router.post('/verifier/register', authLimiter, validateRequest(verifierRegisterSchema), authController.verifierRegister);
+router.post('/verifier-login', authLimiter, validateRequest(verifierLoginSchema), authController.verifierLogin);
+router.post('/check-email', authLimiter, validateRequest(checkEmailChallengeSchema), authController.checkEmailChallenge);
 router.post('/challenge', authLimiter, validateRequest(challengeSchema), authController.createChallenge);
 router.post('/verify-proof', authLimiter, validateRequest(verifyProofSchema), authController.verifyProof);
 

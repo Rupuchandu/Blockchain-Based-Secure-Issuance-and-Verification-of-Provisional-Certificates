@@ -1,9 +1,10 @@
 const { env } = require('../../config/env');
-const { generateSecureToken, sha256Hex } = require('../../utils/crypto');
-const { UnauthorizedError, ForbiddenError, BadRequestError, NotFoundError } = require('../../utils/errors');
+const { generateSecureToken, sha256Hex, hashPassword, verifyPassword } = require('../../utils/crypto');
+const { UnauthorizedError, ForbiddenError, BadRequestError, NotFoundError, ConflictError } = require('../../utils/errors');
 const sessionRepo = require('../../repositories/sessionRepository');
 const userRepo = require('../../repositories/userRepository');
 const auditRepo = require('../../repositories/auditRepository');
+const notificationRepo = require('../../repositories/notificationRepository');
 const idsService = require('../blockchain/idsService');
 
 async function createLoginChallenge(intendedRole) {
@@ -172,6 +173,225 @@ async function signDevWalletPresentation({ email, did, intendedRole, challenge, 
   });
 }
 
+async function loginAdminWithPassword({ email, password }) {
+  const user = await userRepo.findAdminByEmailWithPassword(email);
+
+  if (!user || !user.password_hash || !verifyPassword(password, user.password_hash)) {
+    await auditRepo.logEvent({
+      userId: user?.id || null,
+      action: 'ADMIN_PASSWORD_LOGIN_FAILED',
+      resourceType: 'AUTH',
+      resourceId: email,
+      result: 'FAILURE',
+      metadata: { reason: 'Invalid admin email or password' },
+    }).catch(() => {});
+    throw new UnauthorizedError('Invalid admin email or password.', 'INVALID_CREDENTIALS');
+  }
+
+  if (user.account_status !== 'ACTIVE') {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_ACCOUNT_INACTIVE',
+      resourceType: 'USER',
+      resourceId: user.id,
+      result: 'DENIED',
+      metadata: { accountStatus: user.account_status },
+    }).catch(() => {});
+    throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
+  }
+
+  const rawSessionToken = generateSecureToken(32);
+  const rawCsrfToken = generateSecureToken(24);
+  const sessionExpiresAt = new Date(Date.now() + env.sessionExpiryMinutes * 60 * 1000);
+
+  await sessionRepo.createSession({
+    sessionTokenHash: sha256Hex(rawSessionToken),
+    userId: user.id,
+    csrfTokenHash: sha256Hex(rawCsrfToken),
+    expiresAt: sessionExpiresAt,
+  });
+
+  await userRepo.touchLastLogin(user.id);
+  await auditRepo.logEvent({
+    userId: user.id,
+    action: 'ADMIN_LOGIN_SUCCESS',
+    resourceType: 'SESSION',
+    resourceId: user.id,
+    result: 'SUCCESS',
+    metadata: { role: user.role_name, method: 'EMAIL_PASSWORD' },
+  });
+
+  return {
+    sessionToken: rawSessionToken,
+    csrfToken: rawCsrfToken,
+    expiresAt: sessionExpiresAt.toISOString(),
+    user: {
+      id: user.id,
+      fullName: user.full_name,
+      email: user.email,
+      did: user.did,
+      role: user.role_name,
+      institutionId: user.institution_id,
+      institutionName: user.institution_name,
+      accountStatus: user.account_status,
+    },
+  };
+}
+
+async function createEmailBoundChallenge({ email, intendedRole }) {
+  const user = await userRepo.findActiveUserByEmailAndRole(email, intendedRole);
+  if (!user) {
+    await auditRepo.logEvent({
+      action: 'AUTH_EMAIL_LOOKUP_FAILED',
+      resourceType: 'AUTH',
+      resourceId: email,
+      result: 'FAILURE',
+      metadata: { intendedRole },
+    }).catch(() => {});
+    throw new UnauthorizedError(
+      `No ${intendedRole.toLowerCase()} account found for the provided email address.`,
+      'EMAIL_NOT_FOUND'
+    );
+  }
+
+  if (user.account_status !== 'ACTIVE') {
+    throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
+  }
+
+  const challengeData = await createLoginChallenge(intendedRole);
+  return {
+    ...challengeData,
+    email: user.email,
+    fullName: user.full_name,
+  };
+}
+
+async function registerVerifier(payload) {
+  const existing = await userRepo.findUserByEmail(payload.email);
+  if (existing) {
+    throw new ConflictError('An account with this email address already exists.', 'EMAIL_ALREADY_EXISTS');
+  }
+
+  const passwordHash = hashPassword(payload.password);
+  const created = await userRepo.createPendingVerifier({
+    fullName: payload.fullName,
+    email: payload.email,
+    passwordHash,
+    profile: {
+      mobileNumber: payload.mobileNumber,
+      organizationName: payload.organizationName,
+      organizationType: payload.organizationType,
+      designation: payload.designation,
+      organizationAddress: payload.organizationAddress,
+      organizationWebsite: payload.organizationWebsite,
+    },
+  });
+
+  const adminIds = await userRepo.listActiveAdminIds();
+  await Promise.all(
+    adminIds.map((adminId) =>
+      notificationRepo
+        .createNotification({
+          userId: adminId,
+          title: 'New Verifier Account Request',
+          message: `${payload.fullName} (${payload.organizationName}) requested verifier access.`,
+          notificationType: 'INFO',
+        })
+        .catch(() => {})
+    )
+  );
+
+  await auditRepo.logEvent({
+    userId: created.id,
+    action: 'VERIFIER_REGISTRATION_REQUESTED',
+    resourceType: 'USER',
+    resourceId: created.id,
+    result: 'SUCCESS',
+    metadata: {
+      email: payload.email,
+      organizationName: payload.organizationName,
+      organizationType: payload.organizationType,
+      designation: payload.designation,
+    },
+  }).catch(() => {});
+
+  return {
+    id: created.id,
+    fullName: created.full_name,
+    email: created.email,
+    accountStatus: created.account_status,
+  };
+}
+
+async function loginVerifierWithPassword({ email, password }) {
+  const user = await userRepo.findVerifierByEmailWithPassword(email);
+
+  if (!user || !user.password_hash || !verifyPassword(password, user.password_hash)) {
+    await auditRepo.logEvent({
+      userId: user?.id || null,
+      action: 'VERIFIER_PASSWORD_LOGIN_FAILED',
+      resourceType: 'AUTH',
+      resourceId: email,
+      result: 'FAILURE',
+      metadata: { reason: 'Invalid verifier email or password' },
+    }).catch(() => {});
+    throw new UnauthorizedError('Invalid verifier email or password.', 'INVALID_CREDENTIALS');
+  }
+
+  if (user.account_status === 'PENDING') {
+    throw new ForbiddenError(
+      'Your verifier account request is pending administrator approval.',
+      'ACCOUNT_PENDING_APPROVAL'
+    );
+  }
+  if (user.account_status === 'REJECTED') {
+    throw new ForbiddenError(
+      'Your verifier account request was rejected by the administrator.',
+      'ACCOUNT_REJECTED'
+    );
+  }
+  if (user.account_status !== 'ACTIVE') {
+    throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
+  }
+
+  const rawSessionToken = generateSecureToken(32);
+  const rawCsrfToken = generateSecureToken(24);
+  const sessionExpiresAt = new Date(Date.now() + env.sessionExpiryMinutes * 60 * 1000);
+
+  await sessionRepo.createSession({
+    sessionTokenHash: sha256Hex(rawSessionToken),
+    userId: user.id,
+    csrfTokenHash: sha256Hex(rawCsrfToken),
+    expiresAt: sessionExpiresAt,
+  });
+
+  await userRepo.touchLastLogin(user.id);
+  await auditRepo.logEvent({
+    userId: user.id,
+    action: 'VERIFIER_LOGIN_SUCCESS',
+    resourceType: 'SESSION',
+    resourceId: user.id,
+    result: 'SUCCESS',
+    metadata: { role: user.role_name, method: 'EMAIL_PASSWORD' },
+  });
+
+  return {
+    sessionToken: rawSessionToken,
+    csrfToken: rawCsrfToken,
+    expiresAt: sessionExpiresAt.toISOString(),
+    user: {
+      id: user.id,
+      fullName: user.full_name,
+      email: user.email,
+      did: user.did,
+      role: user.role_name,
+      institutionId: user.institution_id,
+      institutionName: user.institution_name,
+      accountStatus: user.account_status,
+    },
+  };
+}
+
 async function logout(rawSessionToken, userId) {
   if (rawSessionToken) {
     await sessionRepo.revokeSessionByTokenHash(sha256Hex(rawSessionToken));
@@ -189,6 +409,10 @@ async function logout(rawSessionToken, userId) {
 
 module.exports = {
   createLoginChallenge,
+  createEmailBoundChallenge,
+  loginAdminWithPassword,
+  registerVerifier,
+  loginVerifierWithPassword,
   verifyLoginProof,
   signDevWalletPresentation,
   logout,

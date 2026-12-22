@@ -1,9 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, getApiBaseUrl } from '../../services/api';
+import { api } from '../../services/api';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import { AlertBanner } from '../../components/common/Toast';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
+
+const EMPTY_FORM = {
+  studentName: '',
+  fatherName: '',
+  motherName: '',
+  gender: '',
+  aadhaarNumber: '',
+  photoReference: '',
+  rollNumber: '',
+  registrationNumber: '',
+  degree: '',
+  branch: '',
+  academicYear: '',
+  graduationYear: '',
+  examMonth: '',
+  examYear: '',
+  classDivision: '',
+  mediumOfInstruction: '',
+  cgpa: '',
+  issueDate: '',
+  validityMonths: '',
+  issuerName: '',
+  issuerDesignation: '',
+  remarks: '',
+};
 
 export function IssueCertificatePage() {
   const navigate = useNavigate();
@@ -11,30 +36,7 @@ export function IssueCertificatePage() {
   const [holders, setHolders] = useState([]);
   const [templateId, setTemplateId] = useState('');
   const [holderId, setHolderId] = useState('');
-  const [form, setForm] = useState({
-    studentName: '',
-    fatherName: '',
-    motherName: '',
-    gender: 'UNSPECIFIED',
-    aadhaarNumber: '',
-    photoReference: '',
-    rollNumber: '',
-    registrationNumber: '',
-    degree: 'B.TECH',
-    branch: 'Computer Science & Engineering',
-    academicYear: '2022-2026',
-    graduationYear: 2026,
-    examMonth: 'July',
-    examYear: 2026,
-    classDivision: 'First Class',
-    mediumOfInstruction: 'English',
-    cgpa: '9.00',
-    issueDate: new Date().toISOString().slice(0, 10),
-    validityMonths: 12,
-    issuerName: '',
-    issuerDesignation: 'Controller of Examinations',
-    remarks: '',
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [institution, setInstitution] = useState(null);
   const [idempotencyKey] = useState(() => `issue-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const [submitting, setSubmitting] = useState(false);
@@ -45,75 +47,14 @@ export function IssueCertificatePage() {
   useEffect(() => {
     Promise.all([api.get('/templates?status=ACTIVE'), api.get('/users/holders'), api.get('/users/institution')])
       .then(([tRes, hRes, iRes]) => {
-        const tList = tRes.data.items || [];
-        const hList = hRes.data.items || [];
-        setTemplates(tList);
-        setHolders(hList);
+        setTemplates(tRes.data.items || []);
+        setHolders(hRes.data.items || []);
         setInstitution(iRes.data?.institution || null);
-        if (tList.length > 0) {
-          setTemplateId(tList[0].id);
-          const cfg = tList[0].template_configuration || {};
-          setForm((prev) => ({
-            ...prev,
-            validityMonths: cfg.validityMonths ?? 12,
-            issuerName: cfg.issuerName || prev.issuerName,
-            issuerDesignation: cfg.issuerDesignation || prev.issuerDesignation,
-          }));
-        }
-        if (hList.length > 0) {
-          const h = hList[0];
-          setHolderId(h.id);
-          setForm((prev) => ({
-            ...prev,
-            studentName: h.full_name || '',
-            fatherName: h.father_name || '',
-            motherName: h.mother_name || '',
-            gender: h.gender || 'UNSPECIFIED',
-            photoReference: h.photo_reference || '',
-            rollNumber: h.roll_number || '',
-            registrationNumber: h.registration_number || '',
-            degree: h.degree || prev.degree,
-            branch: h.branch || prev.branch,
-            academicYear: h.academic_year || prev.academicYear,
-            graduationYear: h.graduation_year || prev.graduationYear,
-            examMonth: h.exam_month || prev.examMonth,
-            examYear: h.exam_year || h.graduation_year || prev.examYear,
-            classDivision: h.class_division || prev.classDivision,
-            mediumOfInstruction: h.medium_of_instruction || prev.mediumOfInstruction,
-            cgpa: h.cgpa || prev.cgpa,
-          }));
-        }
       })
       .catch((err) => setError(err.message));
   }, []);
 
   const selectedTemplate = templates.find((t) => t.id === templateId);
-
-  const handleHolderChange = (nextId) => {
-    setHolderId(nextId);
-    const h = holders.find((item) => item.id === nextId);
-    if (h) {
-      setForm((prev) => ({
-        ...prev,
-        studentName: h.full_name || '',
-        fatherName: h.father_name || '',
-        motherName: h.mother_name || '',
-        gender: h.gender || 'UNSPECIFIED',
-        photoReference: h.photo_reference || '',
-        rollNumber: h.roll_number || '',
-        registrationNumber: h.registration_number || '',
-        degree: h.degree || prev.degree,
-        branch: h.branch || prev.branch,
-        academicYear: h.academic_year || prev.academicYear,
-        graduationYear: h.graduation_year || prev.graduationYear,
-        examMonth: h.exam_month || prev.examMonth,
-        examYear: h.exam_year || h.graduation_year || prev.examYear,
-        classDivision: h.class_division || prev.classDivision,
-        mediumOfInstruction: h.medium_of_instruction || prev.mediumOfInstruction,
-        cgpa: h.cgpa || prev.cgpa,
-      }));
-    }
-  };
 
   const handlePhotoUpload = (e) => {
     const file = e.target.files?.[0];
@@ -131,19 +72,33 @@ export function IssueCertificatePage() {
     reader.readAsDataURL(file);
   };
 
+  const handleAadhaarChange = (e) => {
+    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 12);
+    setForm((prev) => ({ ...prev, aadhaarNumber: digitsOnly }));
+  };
+
   const handlePreviewPdf = async () => {
-    if (!templateId) return;
+    if (!templateId) {
+      setError('Please select a certificate template first.');
+      return;
+    }
+    if (form.aadhaarNumber && form.aadhaarNumber.length !== 12) {
+      setError('Aadhaar number must be exactly 12 digits.');
+      return;
+    }
     setPreviewing(true);
     setError('');
     try {
-      const digits = String(form.aadhaarNumber || '').replace(/\D/g, '');
-      const aadhaarMasked = digits.length >= 4 ? `XXXX-XXXX-${digits.slice(-4)}` : '';
+      const aadhaarMasked = form.aadhaarNumber.length === 12
+        ? `XXXX-XXXX-${form.aadhaarNumber.slice(-4)}`
+        : '';
       const blob = await api.post(`/templates/${templateId}/preview`, {
         ...form,
+        gender: form.gender || 'UNSPECIFIED',
         aadhaarMasked,
-        graduationYear: Number(form.graduationYear),
-        examYear: Number(form.examYear || form.graduationYear),
-        cgpa: Number(form.cgpa),
+        graduationYear: form.graduationYear ? Number(form.graduationYear) : undefined,
+        examYear: form.examYear ? Number(form.examYear) : form.graduationYear ? Number(form.graduationYear) : undefined,
+        cgpa: form.cgpa ? Number(form.cgpa) : undefined,
       });
       const url = URL.createObjectURL(blob);
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -157,6 +112,10 @@ export function IssueCertificatePage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (form.aadhaarNumber && form.aadhaarNumber.length !== 12) {
+      setError('Aadhaar number must be exactly 12 digits.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     setSuccess('');
@@ -165,10 +124,14 @@ export function IssueCertificatePage() {
         templateId,
         holderId,
         ...form,
+        gender: form.gender || 'UNSPECIFIED',
         graduationYear: Number(form.graduationYear),
-        examYear: Number(form.examYear || form.graduationYear),
+        examYear: form.examYear ? Number(form.examYear) : Number(form.graduationYear),
         cgpa: Number(form.cgpa),
-        validityMonths: Number(form.validityMonths),
+        validityMonths: form.validityMonths !== '' ? Number(form.validityMonths) : undefined,
+        mediumOfInstruction: form.mediumOfInstruction || undefined,
+        classDivision: form.classDivision || undefined,
+        issueDate: form.issueDate || undefined,
         idempotencyKey,
       });
       setSuccess(
@@ -204,7 +167,7 @@ export function IssueCertificatePage() {
               onChange={(e) => setTemplateId(e.target.value)}
               className="pc-input w-full px-3.5 py-2"
             >
-              {templates.length === 0 && <option value="">No active templates available</option>}
+              <option value="">Select template</option>
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.template_name} (v{t.version})
@@ -218,10 +181,10 @@ export function IssueCertificatePage() {
             <select
               required
               value={holderId}
-              onChange={(e) => handleHolderChange(e.target.value)}
+              onChange={(e) => setHolderId(e.target.value)}
               className="pc-input w-full px-3.5 py-2"
             >
-              {holders.length === 0 && <option value="">No enrolled holders available</option>}
+              <option value="">Select student</option>
               {holders.map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.full_name} ({h.email})
@@ -334,7 +297,6 @@ export function IssueCertificatePage() {
               <input
                 value={form.fatherName}
                 onChange={(e) => setForm({ ...form, fatherName: e.target.value })}
-                placeholder="Parent / Guardian"
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
@@ -343,7 +305,6 @@ export function IssueCertificatePage() {
               <input
                 value={form.motherName}
                 onChange={(e) => setForm({ ...form, motherName: e.target.value })}
-                placeholder="Parent / Guardian"
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
@@ -354,6 +315,7 @@ export function IssueCertificatePage() {
                 onChange={(e) => setForm({ ...form, gender: e.target.value })}
                 className="pc-input w-full px-3.5 py-2"
               >
+                <option value="">Select gender</option>
                 <option value="UNSPECIFIED">Neutral (Mr./Ms. — they)</option>
                 <option value="MALE">Male (Mr. / Son / he)</option>
                 <option value="FEMALE">Female (Ms. / Daughter / she)</option>
@@ -365,7 +327,6 @@ export function IssueCertificatePage() {
               <input
                 value={form.classDivision}
                 onChange={(e) => setForm({ ...form, classDivision: e.target.value })}
-                placeholder="First Class with Distinction"
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
@@ -374,7 +335,6 @@ export function IssueCertificatePage() {
               <input
                 value={form.examMonth}
                 onChange={(e) => setForm({ ...form, examMonth: e.target.value })}
-                placeholder="July"
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
@@ -396,11 +356,15 @@ export function IssueCertificatePage() {
               />
             </div>
             <div>
-              <label className="block mb-1.5">Aadhaar (Optional, Stored Masked)</label>
+              <label className="block mb-1.5">Aadhaar (12 Digits, Stored Masked)</label>
               <input
+                type="text"
+                inputMode="numeric"
+                maxLength={12}
+                pattern="\d{12}"
+                title="Aadhaar number must be exactly 12 digits"
                 value={form.aadhaarNumber}
-                onChange={(e) => setForm({ ...form, aadhaarNumber: e.target.value })}
-                placeholder="Masked to XXXX-XXXX-1234"
+                onChange={handleAadhaarChange}
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
@@ -421,7 +385,6 @@ export function IssueCertificatePage() {
             <input
               value={form.remarks}
               onChange={(e) => setForm({ ...form, remarks: e.target.value })}
-              placeholder="First Class with Distinction"
               className="pc-input w-full px-3.5 py-2"
             />
           </div>
@@ -470,8 +433,8 @@ export function IssueCertificatePage() {
             }}
             student={{
               ...form,
-              aadhaarMasked: String(form.aadhaarNumber || '').replace(/\D/g, '').length >= 4
-                ? `XXXX-XXXX-${String(form.aadhaarNumber).replace(/\D/g, '').slice(-4)}`
+              aadhaarMasked: form.aadhaarNumber.length === 12
+                ? `XXXX-XXXX-${form.aadhaarNumber.slice(-4)}`
                 : '',
             }}
           />

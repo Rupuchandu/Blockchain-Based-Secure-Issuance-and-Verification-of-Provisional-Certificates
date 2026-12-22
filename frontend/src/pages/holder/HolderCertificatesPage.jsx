@@ -16,6 +16,43 @@ export function HolderCertificatesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState('');
+  const [pdfLoading, setPdfLoading] = useState(false);
+
+  const closeQuickView = useCallback(() => {
+    setSelected(null);
+    setPdfBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+    setPdfLoading(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+    };
+  }, [pdfBlobUrl]);
+
+  const openQuickView = async (cert) => {
+    setSelected(cert);
+    setPdfLoading(true);
+    setError('');
+    setPdfBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+    try {
+      const blob = await api.get(`/credentials/${cert.id}/download?inline=1`);
+      const nextUrl = URL.createObjectURL(blob);
+      setPdfBlobUrl(nextUrl);
+    } catch (err) {
+      setError(err.message || 'Unable to load certificate PDF.');
+      setSelected(null);
+    } finally {
+      setPdfLoading(false);
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -71,7 +108,7 @@ export function HolderCertificatesPage() {
                 <div className="flex items-center gap-3 text-xs font-bold">
                   <button
                     type="button"
-                    onClick={() => setSelected(c)}
+                    onClick={() => openQuickView(c)}
                     className="text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
                   >
                     Quick View
@@ -97,19 +134,48 @@ export function HolderCertificatesPage() {
 
       <Modal
         open={Boolean(selected)}
-        onClose={() => setSelected(null)}
-        title={`Certificate ${selected?.credential_identifier || ''}`}
-        maxWidth="max-w-3xl"
+        onClose={closeQuickView}
+        title={`Certificate PDF — ${selected?.credential_identifier || ''}`}
+        maxWidth="max-w-4xl"
       >
         {selected && (
-          <CertificatePreview
-            config={selected.template_snapshot || {}}
-            student={{
-              ...(selected.credential_claims || {}),
-              issueDate: selected.issued_at ? new Date(selected.issued_at).toISOString().slice(0, 10) : '',
-            }}
-            credentialIdentifier={selected.credential_identifier}
-          />
+          <div className="space-y-3">
+            {pdfLoading ? (
+              <div className="h-[68vh] flex items-center justify-center bg-[#EEF5F2] rounded-[14px] text-sm text-[#5F7A78]">
+                Loading certificate PDF...
+              </div>
+            ) : pdfBlobUrl ? (
+              <iframe
+                src={pdfBlobUrl}
+                title={`Certificate ${selected.credential_identifier}`}
+                className="w-full h-[70vh] rounded-[14px] border border-[#D6E5E0] bg-white"
+              />
+            ) : (
+              <CertificatePreview
+                config={selected.template_snapshot || {}}
+                student={{
+                  ...(selected.credential_claims || {}),
+                  issueDate: selected.issued_at ? new Date(selected.issued_at).toISOString().slice(0, 10) : '',
+                }}
+                credentialIdentifier={selected.credential_identifier}
+              />
+            )}
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <a
+                href={`${getApiBaseUrl()}/credentials/${selected.id}/download`}
+                className="pc-btn pc-btn-secondary inline-flex items-center gap-1.5 px-4 py-2 text-xs"
+              >
+                <IconDownload className="w-3.5 h-3.5" /> Download PDF
+              </a>
+              <button
+                type="button"
+                onClick={closeQuickView}
+                className="pc-btn pc-btn-coral px-4 py-2 text-xs"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
     </div>

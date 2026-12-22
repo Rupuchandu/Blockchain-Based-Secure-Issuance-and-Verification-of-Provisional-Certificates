@@ -5,6 +5,7 @@ const { maskAadhaar } = require('../services/credentials/pdfService');
 const userRepo = require('../repositories/userRepository');
 const sessionRepo = require('../repositories/sessionRepository');
 const auditRepo = require('../repositories/auditRepository');
+const notificationRepo = require('../repositories/notificationRepository');
 
 async function listUsers(req, res, next) {
   try {
@@ -136,6 +137,24 @@ async function updateUserStatus(req, res, next) {
 
     if (req.body.accountStatus !== 'ACTIVE') {
       await sessionRepo.revokeAllUserSessions(updated.id);
+    }
+
+    if (updated.role_name === 'VERIFIER' && ['ACTIVE', 'REJECTED'].includes(req.body.accountStatus)) {
+      await userRepo.markVerifierReviewed(updated.id, req.user.id).catch(() => {});
+      await notificationRepo
+        .createNotification({
+          userId: updated.id,
+          title:
+            req.body.accountStatus === 'ACTIVE'
+              ? 'Verifier Account Approved'
+              : 'Verifier Account Request Rejected',
+          message:
+            req.body.accountStatus === 'ACTIVE'
+              ? 'Your verifier account has been approved by the administrator. You can now sign in with your email and password.'
+              : 'Your verifier account request was rejected by the administrator.',
+          notificationType: req.body.accountStatus === 'ACTIVE' ? 'SUCCESS' : 'WARNING',
+        })
+        .catch(() => {});
     }
 
     await auditRepo.logEvent({

@@ -25,6 +25,57 @@ async function createChallenge(req, res, next) {
   }
 }
 
+async function checkEmailChallenge(req, res, next) {
+  try {
+    const result = await authService.createEmailBoundChallenge(req.body);
+    return sendSuccess(res, 200, 'Email verified. Scan the QR code to continue.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function adminLogin(req, res, next) {
+  try {
+    const result = await authService.loginAdminWithPassword(req.body);
+    res.cookie(SESSION_COOKIE_NAME, result.sessionToken, cookieOptions());
+    return sendSuccess(res, 200, 'Admin authenticated successfully.', {
+      user: result.user,
+      csrfToken: result.csrfToken,
+      expiresAt: result.expiresAt,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function verifierRegister(req, res, next) {
+  try {
+    const result = await authService.registerVerifier(req.body);
+    return sendSuccess(
+      res,
+      201,
+      'Verifier account request submitted. You can sign in once the administrator approves your account.',
+      { user: result }
+    );
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function verifierLogin(req, res, next) {
+  try {
+    const result = await authService.loginVerifierWithPassword(req.body);
+    res.cookie(SESSION_COOKIE_NAME, result.sessionToken, cookieOptions());
+    return sendSuccess(res, 200, 'Verifier authenticated successfully.', {
+      user: result.user,
+      csrfToken: result.csrfToken,
+      expiresAt: result.expiresAt,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function verifyProof(req, res, next) {
   try {
     const result = await authService.verifyLoginProof(req.body);
@@ -96,6 +147,10 @@ async function logout(req, res, next) {
 
 module.exports = {
   createChallenge,
+  checkEmailChallenge,
+  adminLogin,
+  verifierRegister,
+  verifierLogin,
   verifyProof,
   devWalletSign,
   getSession,

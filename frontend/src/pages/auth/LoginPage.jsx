@@ -13,13 +13,6 @@ const ROLE_OPTIONS = [
   { value: 'VERIFIER', label: 'Verifier', desc: 'Credential verifier' },
 ];
 
-const DEV_ACCOUNTS = {
-  ADMIN: { email: 'admin@nit.edu', label: 'Dr. Rajesh Kumar (Dev Admin)' },
-  ISSUER: { email: 'issuer@nit.edu', label: 'Prof. Anita Sharma (Dev Issuer)' },
-  HOLDER: { email: 'aarav.patel@nit.edu', label: 'Aarav Patel (Dev Student)' },
-  VERIFIER: { email: 'verifier@techcorp.example', label: 'Priya Nair (Dev Verifier)' },
-};
-
 const SECURITY_FEATURES = [
   {
     title: 'Zero-Password Cryptographic Login',
@@ -35,17 +28,32 @@ const SECURITY_FEATURES = [
   },
 ];
 
+const INITIAL_VERIFIER_FORM = {
+  fullName: '',
+  email: '',
+  mobileNumber: '',
+  organizationName: '',
+  organizationType: '',
+  designation: '',
+  organizationAddress: '',
+  organizationWebsite: '',
+  password: '',
+  confirmPassword: '',
+};
+
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { establishSession, isAuthenticated, user, integrationMode } = useAuth();
 
   const [intendedRole, setIntendedRole] = useState(searchParams.get('role')?.toUpperCase() || 'ADMIN');
-  const [step, setStep] = useState('select'); // select | challenge | verifying
+  const [step, setStep] = useState('select'); // select | proof | verifying
+  const [verifierMode, setVerifierMode] = useState('login'); // login | register
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [verifierForm, setVerifierForm] = useState(INITIAL_VERIFIER_FORM);
   const [challengeData, setChallengeData] = useState(null);
   const [qrUrl, setQrUrl] = useState('');
-  const [presentationJson, setPresentationJson] = useState('');
-  const [devEmail, setDevEmail] = useState(DEV_ACCOUNTS.ADMIN.email);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -64,16 +72,117 @@ export function LoginPage() {
     }
   }, [isAuthenticated, user, navigate, nextUrl]);
 
-  useEffect(() => {
-    setDevEmail(DEV_ACCOUNTS[intendedRole]?.email || '');
-  }, [intendedRole]);
+  const resetLoginFlow = () => {
+    setStep('select');
+    setVerifierMode('login');
+    setEmail('');
+    setPassword('');
+    setVerifierForm(INITIAL_VERIFIER_FORM);
+    setChallengeData(null);
+    setQrUrl('');
+    setError('');
+    setSuccess('');
+  };
 
-  const handleRequestChallenge = async () => {
+  const handleProceedToProof = () => {
+    setError('');
+    setSuccess('');
+    setChallengeData(null);
+    setQrUrl('');
+    setVerifierMode('login');
+    setStep('proof');
+  };
+
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
     setError('');
     setSuccess('');
     setLoading(true);
+    setStep('verifying');
     try {
-      const res = await api.post('/auth/challenge', { intendedRole });
+      const res = await api.post('/auth/admin-login', {
+        email: email.trim(),
+        password,
+      });
+      establishSession(res.data);
+      setSuccess('Admin authenticated. Redirecting...');
+      navigate(getSafeRedirect(res.data.user.role), { replace: true });
+    } catch (err) {
+      setStep('proof');
+      setError(err.message || 'Invalid admin email or password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifierLogin = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    setLoading(true);
+    setStep('verifying');
+    try {
+      const res = await api.post('/auth/verifier-login', {
+        email: email.trim(),
+        password,
+      });
+      establishSession(res.data);
+      setSuccess('Verifier authenticated. Redirecting...');
+      navigate(getSafeRedirect(res.data.user.role), { replace: true });
+    } catch (err) {
+      setStep('proof');
+      setError(err.message || 'Invalid verifier email or password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifierRegister = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+
+    if (!/^\d{10}$/.test(verifierForm.mobileNumber)) {
+      setError('Mobile number must be exactly 10 digits.');
+      return;
+    }
+
+    if (verifierForm.password !== verifierForm.confirmPassword) {
+      setError('Password and Confirm Password must match.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/verifier/register', {
+        ...verifierForm,
+        email: verifierForm.email.trim(),
+      });
+      setVerifierForm(INITIAL_VERIFIER_FORM);
+      setVerifierMode('login');
+      setSuccess(
+        res.message ||
+          'Verifier account request submitted. You can sign in after administrator approval.'
+      );
+    } catch (err) {
+      setError(err.message || 'Unable to submit verifier account request.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCheckEmailAndShowQr = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    setChallengeData(null);
+    setQrUrl('');
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/check-email', {
+        email: email.trim(),
+        intendedRole,
+      });
       setChallengeData(res.data);
       const qr = await QRCode.toDataURL(
         JSON.stringify({
@@ -81,81 +190,57 @@ export function LoginPage() {
           requestReference: res.data.requestReference,
           challenge: res.data.challenge,
           intendedRole,
+          email: res.data.email,
           expiresAt: res.data.expiresAt,
         }),
-        { width: 200, margin: 1 }
+        { width: 220, margin: 1 }
       );
       setQrUrl(qr);
-      setPresentationJson('');
-      setStep('challenge');
+      setSuccess('Email verified. Scan the QR code with your identity wallet to sign in.');
     } catch (err) {
-      setError(err.message || 'Unable to generate authentication challenge.');
+      setError(err.message || 'Email not found for the selected role.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDevWalletSign = async () => {
-    if (!challengeData) return;
-    setError('');
-    setLoading(true);
-    try {
-      const res = await api.post('/auth/dev-wallet-sign', {
-        email: devEmail,
-        intendedRole,
-        challenge: challengeData.challenge,
-        requestReference: challengeData.requestReference,
-      });
-      setPresentationJson(JSON.stringify(res.data.presentation, null, 2));
-      setSuccess(
-        'Development wallet signed the challenge with Ed25519. Click "Verify Presentation & Sign In" to complete login.'
-      );
-    } catch (err) {
-      setError(err.message || 'Failed to sign presentation in dev wallet helper.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyProof = async (e) => {
-    e.preventDefault();
+  const handleDevCompleteSignIn = async () => {
     if (!challengeData) return;
     setError('');
     setSuccess('');
-
-    let parsedPresentation;
-    try {
-      parsedPresentation = JSON.parse(presentationJson);
-    } catch {
-      setError('Presentation payload must be valid JSON.');
-      return;
-    }
-
     setLoading(true);
     setStep('verifying');
     try {
-      const res = await api.post('/auth/verify-proof', {
+      const signRes = await api.post('/auth/dev-wallet-sign', {
+        email: challengeData.email || email.trim(),
+        intendedRole,
+        challenge: challengeData.challenge,
+        requestReference: challengeData.requestReference,
+      });
+      const verifyRes = await api.post('/auth/verify-proof', {
         challenge: challengeData.challenge,
         requestReference: challengeData.requestReference,
         intendedRole,
-        presentation: parsedPresentation,
+        presentation: signRes.data.presentation,
       });
-      establishSession(res.data);
+      establishSession(verifyRes.data);
       setSuccess('Authentication verified. Redirecting...');
-      navigate(getSafeRedirect(res.data.user.role), { replace: true });
+      navigate(getSafeRedirect(verifyRes.data.user.role), { replace: true });
     } catch (err) {
-      setStep('challenge');
+      setStep('proof');
       setError(err.message || 'Cryptographic proof verification failed.');
     } finally {
       setLoading(false);
     }
   };
 
+  const isAdmin = intendedRole === 'ADMIN';
+  const isVerifier = intendedRole === 'VERIFIER';
+
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 animate-login-fade">
       {/* Left Panel: Deep Teal Branding & Floating Shapes */}
       <div className="relative overflow-hidden bg-[#0D3B3D] text-white p-8 sm:p-12 lg:p-14 flex flex-col justify-between">
-        {/* Floating Mint & Coral decorative circular shapes (14s) */}
         <div
           className="pointer-events-none absolute -top-20 -right-16 w-72 h-72 rounded-full bg-[#7FD8C4]/15 animate-float-slow"
           aria-hidden="true"
@@ -196,14 +281,14 @@ export function LoginPage() {
           <div className="space-y-4">
             <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#145457] text-[#7FD8C4] text-xs font-semibold">
               <span className="w-2 h-2 rounded-full bg-[#FF6B4A]" />
-              Passwordless Decentralized Identity
+              Decentralized Academic Identity
             </span>
             <h2 className="font-display text-[30px] sm:text-[32px] font-bold leading-[1.2] tracking-[-0.02em] text-white">
-              Cryptographic Credential Authentication
+              Secure Credential Authentication
             </h2>
             <p className="text-[#CFE9E2] text-[15px] leading-relaxed">
-              ProCertify never uses passwords. Every session begins with a single-use challenge verified against your
-              enrolled Decentralized Identifier and Verifiable Credential proof.
+              Role-isolated authentication supporting administrator sign-in, admin-verified verifier accounts, and
+              QR-based Decentralized Identifier verification for Issuers and Holders.
             </p>
           </div>
 
@@ -232,15 +317,15 @@ export function LoginPage() {
         </div>
       </div>
 
-      {/* Right Panel: Soft Mint Background & Centered 380px Form */}
-      <div className="bg-[#EEF5F2] p-6 sm:p-12 flex items-center justify-center">
-        <div className="w-full max-w-[380px] space-y-6">
+      {/* Right Panel: Soft Mint Background & Centered Form */}
+      <div className="bg-[#EEF5F2] p-6 sm:p-10 flex items-center justify-center overflow-y-auto">
+        <div className={`w-full ${isVerifier && verifierMode === 'register' ? 'max-w-[480px]' : 'max-w-[380px]'} space-y-6`}>
           <div>
             <h1 className="font-display text-[32px] font-bold text-[#0D2B2C] leading-tight tracking-[-0.02em]">
               Welcome Back
             </h1>
             <p className="text-[15px] text-[#5F7A78] mt-1.5">
-              Select your portal role and present a cryptographic identity proof.
+              Select your portal role to continue.
             </p>
           </div>
 
@@ -259,7 +344,7 @@ export function LoginPage() {
             <span className="text-[#5F7A78]">→</span>
             <span
               className={`px-2.5 py-1 rounded-full transition ${
-                step === 'challenge'
+                step === 'proof'
                   ? 'bg-[#0D3B3D] text-white'
                   : step === 'verifying'
                   ? 'bg-[#DCF5EE] text-[#0B7A60]'
@@ -293,10 +378,7 @@ export function LoginPage() {
                     disabled={loading}
                     onClick={() => {
                       setIntendedRole(role.value);
-                      setStep('select');
-                      setChallengeData(null);
-                      setError('');
-                      setSuccess('');
+                      resetLoginFlow();
                     }}
                     className={`p-3.5 rounded-[14px] border text-left transition-all duration-200 ${
                       selected
@@ -316,103 +398,386 @@ export function LoginPage() {
             <button
               type="button"
               disabled={loading}
-              onClick={handleRequestChallenge}
+              onClick={handleProceedToProof}
               className="pc-btn pc-btn-coral w-full py-3.5 px-5 flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <IconKey className="w-4 h-4" />
-              {loading ? 'Generating Challenge...' : 'Authenticate with Credential'}
+              Continue
             </button>
           )}
 
-          {(step === 'challenge' || step === 'verifying') && challengeData && (
+          {/* ADMIN: Email & Password only */}
+          {(step === 'proof' || step === 'verifying') && isAdmin && (
             <form
-              onSubmit={handleVerifyProof}
+              onSubmit={handleAdminLogin}
+              autoComplete="off"
               className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
             >
-              <div className="flex items-center gap-3.5">
-                {qrUrl && (
-                  <img
-                    src={qrUrl}
-                    alt="Authentication proof request QR code"
-                    className="w-24 h-24 rounded-[12px] border border-[#D6E5E0] bg-white p-1 shrink-0"
-                  />
-                )}
-                <div className="text-xs space-y-1 min-w-0">
-                  <p className="font-display font-bold text-[#0D2B2C]">Challenge Active</p>
-                  <p className="text-[#5F7A78] break-all">
-                    Ref: <span className="font-mono text-[#0D2B2C]">{challengeData.requestReference}</span>
-                  </p>
-                  <p className="text-[#5F7A78]">
-                    Expires: {new Date(challengeData.expiresAt).toLocaleTimeString()}
-                  </p>
-                  {challengeData.proofRequest?.simulated && (
-                    <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#FFE6DF] text-[#C2401F] font-semibold">
-                      Dev Simulated Mode
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {integrationMode === 'development_mock' && (
-                <div className="p-3.5 rounded-[14px] bg-[#EEF5F2] border border-[#D6E5E0] space-y-2.5">
-                  <p className="text-xs font-bold text-[#0D3B3D]">
-                    Development Wallet Helper (Ed25519 Signer)
-                  </p>
-                  <div className="space-y-2">
-                    <input
-                      type="email"
-                      value={devEmail}
-                      onChange={(e) => setDevEmail(e.target.value)}
-                      placeholder="Enrolled user email"
-                      className="pc-input w-full px-3 py-2 text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleDevWalletSign}
-                      className="pc-btn pc-btn-teal w-full py-2 px-3 text-xs"
-                    >
-                      Sign with Dev Wallet
-                    </button>
-                  </div>
-                </div>
-              )}
-
               <div>
-                <label className="block mb-1.5">Signed Verifiable Presentation (JSON)</label>
-                <textarea
-                  rows={4}
-                  value={presentationJson}
-                  onChange={(e) => setPresentationJson(e.target.value)}
-                  placeholder="Paste your IDS wallet signed VerifiablePresentation JSON here..."
-                  className="pc-input w-full px-3 py-2.5 text-xs font-mono"
+                <label htmlFor="admin-email" className="block mb-1.5">
+                  Email ID
+                </label>
+                <input
+                  id="admin-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="off"
                   required
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div>
+                <label htmlFor="admin-password" className="block mb-1.5">
+                  Password
+                </label>
+                <input
+                  id="admin-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
                 <button
                   type="submit"
-                  disabled={loading || !presentationJson.trim()}
+                  disabled={loading || !email.trim() || !password}
                   className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
                 >
-                  {loading ? 'Verifying Proof...' : 'Verify & Sign In'}
+                  {loading ? 'Signing In...' : 'Sign In'}
                 </button>
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={() => {
-                    setStep('select');
-                    setChallengeData(null);
-                    setError('');
-                    setSuccess('');
-                  }}
+                  onClick={resetLoginFlow}
                   className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
                 >
                   Reset
                 </button>
               </div>
             </form>
+          )}
+
+          {/* VERIFIER: Email & Password login + New Verifier Registration Request */}
+          {(step === 'proof' || step === 'verifying') && isVerifier && verifierMode === 'login' && (
+            <form
+              onSubmit={handleVerifierLogin}
+              autoComplete="off"
+              className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
+            >
+              <div>
+                <label htmlFor="verifier-email" className="block mb-1.5">
+                  Email ID
+                </label>
+                <input
+                  id="verifier-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="off"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="verifier-password" className="block mb-1.5">
+                  Password
+                </label>
+                <input
+                  id="verifier-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={loading || !email.trim() || !password}
+                  className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                >
+                  {loading ? 'Signing In...' : 'Sign In'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={resetLoginFlow}
+                  className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                >
+                  Reset
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-[#D6E5E0] text-center">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setError('');
+                    setSuccess('');
+                    setVerifierMode('register');
+                  }}
+                  className="text-xs font-bold text-[#0B7A60] hover:underline"
+                >
+                  New Verifier? Request Account Access
+                </button>
+              </div>
+            </form>
+          )}
+
+          {(step === 'proof' || step === 'verifying') && isVerifier && verifierMode === 'register' && (
+            <form
+              onSubmit={handleVerifierRegister}
+              autoComplete="off"
+              className="space-y-3.5 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
+            >
+              <div className="border-b border-[#D6E5E0] pb-2">
+                <h2 className="font-display text-base font-bold text-[#0D2B2C]">New Verifier Registration</h2>
+                <p className="text-xs text-[#5F7A78] mt-0.5">
+                  Your request will be reviewed and approved by the administrator.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="vr-fullName" className="block mb-1 text-xs">Full Name *</label>
+                  <input
+                    id="vr-fullName"
+                    required
+                    value={verifierForm.fullName}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, fullName: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-email" className="block mb-1 text-xs">Email Address *</label>
+                  <input
+                    id="vr-email"
+                    type="email"
+                    required
+                    value={verifierForm.email}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, email: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-mobile" className="block mb-1 text-xs">Mobile Number *</label>
+                  <input
+                    id="vr-mobile"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    pattern="\d{10}"
+                    title="Mobile number must be exactly 10 digits"
+                    required
+                    value={verifierForm.mobileNumber}
+                    onChange={(e) =>
+                      setVerifierForm({
+                        ...verifierForm,
+                        mobileNumber: e.target.value.replace(/\D/g, '').slice(0, 10),
+                      })
+                    }
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-orgName" className="block mb-1 text-xs">Organization Name *</label>
+                  <input
+                    id="vr-orgName"
+                    required
+                    value={verifierForm.organizationName}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationName: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-orgType" className="block mb-1 text-xs">Organization Type *</label>
+                  <select
+                    id="vr-orgType"
+                    required
+                    value={verifierForm.organizationType}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationType: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="">Select</option>
+                    <option value="Employer / Company">Employer / Company</option>
+                    <option value="University / College">University / College</option>
+                    <option value="Government Agency">Government Agency</option>
+                    <option value="Background Verification Agency">Background Verification Agency</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="vr-designation" className="block mb-1 text-xs">Designation *</label>
+                  <input
+                    id="vr-designation"
+                    required
+                    value={verifierForm.designation}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, designation: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="vr-orgAddress" className="block mb-1 text-xs">Organization Address</label>
+                  <input
+                    id="vr-orgAddress"
+                    value={verifierForm.organizationAddress}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationAddress: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="vr-orgWebsite" className="block mb-1 text-xs">Organization Website</label>
+                  <input
+                    id="vr-orgWebsite"
+                    value={verifierForm.organizationWebsite}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationWebsite: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-password" className="block mb-1 text-xs">Password *</label>
+                  <input
+                    id="vr-password"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={verifierForm.password}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, password: e.target.value })}
+                    autoComplete="new-password"
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-confirmPassword" className="block mb-1 text-xs">Confirm Password *</label>
+                  <input
+                    id="vr-confirmPassword"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={verifierForm.confirmPassword}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, confirmPassword: e.target.value })}
+                    autoComplete="new-password"
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                >
+                  {loading ? 'Submitting Request...' : 'Submit for Admin Approval'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setError('');
+                    setVerifierMode('login');
+                  }}
+                  className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                >
+                  Back
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ISSUER / HOLDER: Email check -> QR code to scan */}
+          {(step === 'proof' || step === 'verifying') && !isAdmin && !isVerifier && (
+            <div className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card">
+              <form onSubmit={handleCheckEmailAndShowQr} autoComplete="off" className="space-y-4">
+                <div>
+                  <label htmlFor="role-email" className="block mb-1.5">
+                    Email ID
+                  </label>
+                  <input
+                    id="role-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (challengeData) {
+                        setChallengeData(null);
+                        setQrUrl('');
+                        setSuccess('');
+                      }
+                    }}
+                    className="pc-input w-full px-3.5 py-2.5 text-sm"
+                    autoComplete="off"
+                    required
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={loading || !email.trim()}
+                    className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                  >
+                    {loading && !challengeData ? 'Checking Email...' : 'Verify Email & Show QR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={resetLoginFlow}
+                    className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </form>
+
+              {challengeData && qrUrl && (
+                <div className="pt-4 border-t border-[#D6E5E0] space-y-4 text-center">
+                  <div className="space-y-2">
+                    <p className="font-display text-sm font-bold text-[#0D2B2C]">
+                      Scan QR Code to Sign In
+                    </p>
+                    <img
+                      src={qrUrl}
+                      alt="Authentication proof request QR code"
+                      className="w-48 h-48 mx-auto rounded-[14px] border border-[#D6E5E0] bg-white p-2"
+                    />
+                    <p className="text-xs text-[#5F7A78] break-all">
+                      Ref: <span className="font-mono text-[#0D2B2C]">{challengeData.requestReference}</span>
+                    </p>
+                    <p className="text-xs text-[#5F7A78]">
+                      Expires: {new Date(challengeData.expiresAt).toLocaleTimeString()}
+                    </p>
+                    {challengeData.proofRequest?.simulated && (
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#FFE6DF] text-[#C2401F] text-[11px] font-semibold">
+                        Dev Simulated Mode
+                      </span>
+                    )}
+                  </div>
+
+                  {integrationMode === 'development_mock' && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handleDevCompleteSignIn}
+                      className="pc-btn pc-btn-teal w-full py-2.5 px-4 text-sm disabled:opacity-60"
+                    >
+                      {loading ? 'Signing In...' : 'Complete Sign In (Dev Wallet)'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

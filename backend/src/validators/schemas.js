@@ -6,6 +6,40 @@ const challengeSchema = z.object({
   intendedRole: roleEnum,
 });
 
+const adminLoginSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address.'),
+  password: z.string().min(1, 'Password is required.'),
+});
+
+const checkEmailChallengeSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address.'),
+  intendedRole: z.enum(['ISSUER', 'HOLDER', 'VERIFIER']),
+});
+
+const verifierLoginSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address.'),
+  password: z.string().min(1, 'Password is required.'),
+});
+
+const verifierRegisterSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full Name is required.').max(255),
+  email: z.string().trim().email('Please enter a valid email address.').max(255),
+  mobileNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{10}$/, 'Mobile number must be exactly 10 digits.'),
+  organizationName: z.string().trim().min(2, 'Organization Name is required.').max(255),
+  organizationType: z.string().trim().min(2, 'Organization Type is required.').max(128),
+  designation: z.string().trim().min(2, 'Designation is required.').max(128),
+  organizationAddress: z.string().trim().max(500).optional().default(''),
+  organizationWebsite: z.string().trim().max(255).optional().default(''),
+  password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
+  confirmPassword: z.string().min(1, 'Confirm Password is required.'),
+}).refine((val) => val.password === val.confirmPassword, {
+  message: 'Password and Confirm Password must match.',
+  path: ['confirmPassword'],
+});
+
 const verifyProofSchema = z.object({
   challenge: z.string().min(16),
   requestReference: z.string().min(4),
@@ -34,7 +68,14 @@ const studentProfileSchema = z.object({
   fatherName: z.string().trim().max(255).optional().default(''),
   motherName: z.string().trim().max(255).optional().default(''),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNSPECIFIED']).optional().default('UNSPECIFIED'),
-  aadhaarNumber: z.string().trim().max(32).optional().default(''),
+  aadhaarNumber: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || /^\d{12}$/.test(val), {
+      message: 'Aadhaar number must be exactly 12 digits.',
+    })
+    .optional()
+    .default(''),
   aadhaarMasked: z.string().trim().max(32).optional().default(''),
   photoReference: z.string().trim().max(2000000).optional().default(''),
   mediumOfInstruction: z.string().trim().max(64).optional().default('English'),
@@ -65,7 +106,7 @@ const updateUserRoleSchema = z.object({
 });
 
 const updateUserStatusSchema = z.object({
-  accountStatus: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']),
+  accountStatus: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'PENDING', 'REJECTED']),
 });
 
 const updateInstitutionSchema = z.object({
@@ -132,7 +173,14 @@ const issueCredentialSchema = z.object({
   fatherName: z.string().trim().max(255).optional().default(''),
   motherName: z.string().trim().max(255).optional().default(''),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER', 'UNSPECIFIED']).optional().default('UNSPECIFIED'),
-  aadhaarNumber: z.string().trim().max(32).optional().default(''),
+  aadhaarNumber: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || /^\d{12}$/.test(val), {
+      message: 'Aadhaar number must be exactly 12 digits.',
+    })
+    .optional()
+    .default(''),
   aadhaarMasked: z.string().trim().max(32).optional().default(''),
   photoReference: z.string().trim().max(2000000).optional().default(''),
   rollNumber: z.string().trim().min(2).max(64),
@@ -201,6 +249,10 @@ const verifyPresentationSchema = z.object({
 
 module.exports = {
   challengeSchema,
+  adminLoginSchema,
+  checkEmailChallengeSchema,
+  verifierLoginSchema,
+  verifierRegisterSchema,
   verifyProofSchema,
   devWalletSignSchema,
   studentProfileSchema,

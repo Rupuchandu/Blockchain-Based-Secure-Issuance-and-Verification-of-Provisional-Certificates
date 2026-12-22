@@ -110,7 +110,7 @@ async function getIssuerDashboardData(issuerId) {
       [issuerId]
     ),
     query(
-      `SELECT id, template_name, version, status, updated_at
+      `SELECT id, template_name, description, template_configuration, version, status, updated_at
        FROM certificate_templates
        WHERE created_by = $1 AND status <> 'ARCHIVED'
        ORDER BY updated_at DESC

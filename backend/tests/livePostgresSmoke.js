@@ -43,12 +43,20 @@ async function main() {
   assert.equal(ready.body.data.database.available, true);
   console.log('1. Live PostgreSQL readiness check passed.');
 
-  // 2. Passwordless logins across all 4 roles
-  const admin = await loginAs('ADMIN', 'admin@nit.edu');
+  // 2. Logins across all 4 roles (Admin via email/password; others via email check + DID proof)
+  const adminLogin = await request(app)
+    .post('/api/v1/auth/admin-login')
+    .send({ email: 'admin@nit.edu', password: process.env.BOOTSTRAP_ADMIN_PASSWORD || 'Admin@123' });
+  assert.equal(adminLogin.status, 200, `Admin login failed: ${JSON.stringify(adminLogin.body)}`);
+  const admin = {
+    cookie: adminLogin.headers['set-cookie'],
+    csrf: adminLogin.body.data.csrfToken,
+    user: adminLogin.body.data.user,
+  };
   const issuer = await loginAs('ISSUER', 'issuer@nit.edu');
   const holder = await loginAs('HOLDER', 'aarav.patel@nit.edu');
   const verifier = await loginAs('VERIFIER', 'verifier@techcorp.example');
-  console.log('2. All 4 role passwordless DID logins succeeded against PostgreSQL.');
+  console.log('2. All 4 role logins succeeded against PostgreSQL.');
 
   // 3. Admin dashboard & users
   const adminDash = await request(app).get('/api/v1/dashboard/admin?range=30').set('Cookie', admin.cookie);

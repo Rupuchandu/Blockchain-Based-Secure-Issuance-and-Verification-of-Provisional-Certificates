@@ -120,8 +120,9 @@ async function downloadCredentialPdf(req, res, next) {
       result: 'SUCCESS',
     });
 
+    const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${credential.credential_identifier}.pdf"`);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${credential.credential_identifier}.pdf"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(pdfBuffer);
   } catch (err) {
