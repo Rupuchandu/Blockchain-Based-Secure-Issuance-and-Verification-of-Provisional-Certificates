@@ -39,9 +39,9 @@ const ROLE_MENUS = {
   ],
   ISSUER: [
     { to: '/issuer', label: 'Dashboard', icon: IconDashboard, end: true },
-    { to: '/issuer/templates', label: 'Certificate Templates', icon: IconTemplate },
-    { to: '/issuer/templates/new', label: 'Create Template', icon: IconTemplate },
-    { to: '/issuer/issue', label: 'Issue Certificate', icon: IconCertificate },
+    { to: '/issuer/templates', label: 'Certificate Templates', icon: IconTemplate, end: true },
+    { to: '/issuer/templates/new', label: 'Create Template', icon: IconTemplate, end: true },
+    { to: '/issuer/issue', label: 'Issue Certificate', icon: IconCertificate, end: true },
     { to: '/issuer/credentials', label: 'Issued Certificates', icon: IconDocumentCheck },
     { to: '/issuer/delivery', label: 'Credential Delivery', icon: IconShare },
     { to: '/issuer/revocation', label: 'Revocation Management', icon: IconAlert },
