@@ -2,6 +2,7 @@ const { sendSuccess } = require('../utils/response');
 const { NotFoundError, BadRequestError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
 const { maskAadhaar } = require('../services/credentials/pdfService');
+const { bulkUserItemSchema } = require('../validators/schemas');
 const userRepo = require('../repositories/userRepository');
 const sessionRepo = require('../repositories/sessionRepository');
 const auditRepo = require('../repositories/auditRepository');
@@ -10,7 +11,7 @@ const notificationRepo = require('../repositories/notificationRepository');
 async function listUsers(req, res, next) {
   try {
     const { search = '', role = '', status = '', sortBy = 'created_at', sortDir = 'desc' } = req.query;
-    const { page, limit } = parsePagination(req.query.page, req.query.limit, 10, 50);
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 10, 100);
     const data = await userRepo.listUsers({
       search,
       role,
@@ -262,12 +263,146 @@ async function upsertStudentProfile(req, res, next) {
   }
 }
 
+async function bulkCreateUsers(req, res, next) {
+  try {
+    const primary = await userRepo.getPrimaryInstitution();
+    const institutionId = primary?.id || null;
+    const validItems = [];
+    const errors = [];
+
+    for (let i = 0; i < req.body.users.length; i += 1) {
+      const rawItem = req.body.users[i];
+      const parsed = bulkUserItemSchema.safeParse(rawItem);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map((iss) => `${iss.path.join('.') || 'row'}: ${iss.message}`).join('; ');
+        errors.push({
+          row: i + 1,
+          email: rawItem?.email || '',
+          error: msg,
+        });
+        continue;
+      }
+
+      const item = parsed.data;
+      let studentProfile = item.studentProfile || null;
+      if (item.roleName === 'HOLDER' && studentProfile) {
+        studentProfile = {
+          ...studentProfile,
+          aadhaarMasked: studentProfile.aadhaarMasked
+            ? maskAadhaar(studentProfile.aadhaarMasked)
+            : maskAadhaar(studentProfile.aadhaarNumber),
+        };
+      }
+
+      validItems.push({
+        row: i + 1,
+        fullName: item.fullName,
+        email: item.email.toLowerCase(),
+        did: item.did || null,
+        roleName: item.roleName,
+        studentProfile: item.roleName === 'HOLDER' ? studentProfile : null,
+      });
+    }
+
+    const dbResult = validItems.length > 0
+      ? await userRepo.bulkCreateUsers(validItems, institutionId)
+      : { created: [], errors: [] };
+
+    const allErrors = [...errors, ...dbResult.errors].sort((a, b) => a.row - b.row);
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USERS_BULK_IMPORTED',
+      resourceType: 'USER',
+      result: allErrors.length === 0 ? 'SUCCESS' : 'PARTIAL',
+      metadata: { createdCount: dbResult.created.length, failedCount: allErrors.length },
+    });
+
+    return sendSuccess(
+      res,
+      dbResult.created.length > 0 ? 201 : 400,
+      `Imported ${dbResult.created.length} user(s).`,
+      {
+        createdCount: dbResult.created.length,
+        failedCount: allErrors.length,
+        created: dbResult.created,
+        errors: allErrors,
+      }
+    );
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteUser(req, res, next) {
+  try {
+    if (req.params.id === req.user.id) {
+      throw new BadRequestError('Administrators cannot delete their own active account.');
+    }
+    const existing = await userRepo.findUserById(req.params.id);
+    if (!existing) throw new NotFoundError('User not found.');
+    if (existing.role_name === 'ADMIN') {
+      throw new BadRequestError('Administrator accounts cannot be deleted.');
+    }
+
+    try {
+      await userRepo.deleteUserById(req.params.id);
+    } catch (err) {
+      if (err.code === '23503') {
+        throw new BadRequestError(
+          'Cannot delete this user because they have associated certificates, templates, or verification logs. Deactivate the account instead.'
+        );
+      }
+      throw err;
+    }
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USER_DELETED',
+      resourceType: 'USER',
+      resourceId: req.params.id,
+      result: 'SUCCESS',
+      metadata: { email: existing.email, role: existing.role_name },
+    });
+
+    return sendSuccess(res, 200, 'User deleted successfully.', { id: req.params.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteUsersByRole(req, res, next) {
+  try {
+    const roleName = String(req.params.roleName || '').toUpperCase();
+    if (!['ISSUER', 'HOLDER'].includes(roleName)) {
+      throw new BadRequestError('Bulk deletion is only supported for ISSUER or HOLDER roles.');
+    }
+
+    const result = await userRepo.deleteUsersByRole(roleName);
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'USERS_BULK_DELETED',
+      resourceType: 'USER',
+      result: 'SUCCESS',
+      metadata: { roleName, ...result },
+    });
+
+    return sendSuccess(res, 200, `Deleted ${result.deletedCount} ${roleName.toLowerCase()} account(s).`, result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   listUsers,
   listHolders,
   getUser,
   createUser,
+  bulkCreateUsers,
   updateUser,
+  deleteUser,
+  deleteUsersByRole,
   updateUserRole,
   updateUserStatus,
   listRoles,

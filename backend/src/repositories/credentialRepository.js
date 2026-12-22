@@ -60,6 +60,7 @@ async function listCredentials({
   holderId = null,
   institutionId = null,
   status = '',
+  excludeRevoked = false,
   deliveryStatus = '',
   search = '',
   page = 1,
@@ -90,6 +91,9 @@ async function listCredentials({
     conditions.push(`c.credential_status = $${idx}`);
     params.push(status);
     idx += 1;
+  }
+  if (excludeRevoked) {
+    conditions.push(`c.credential_status != 'REVOKED'`);
   }
   if (deliveryStatus) {
     conditions.push(`c.delivery_status = $${idx}`);

@@ -483,6 +483,121 @@ async function markVerifierReviewed(userId, reviewerId) {
   );
 }
 
+async function bulkCreateUsers(items, institutionId) {
+  return withTransaction(async (client) => {
+    const rolesRes = await client.query(`SELECT id, role_name FROM roles WHERE role_name IN ('ISSUER', 'HOLDER')`);
+    const roleMap = new Map(rolesRes.rows.map((r) => [r.role_name, r.id]));
+
+    const created = [];
+    const errors = [];
+
+    for (const item of items) {
+      const roleId = roleMap.get(item.roleName);
+      if (!roleId) {
+        errors.push({ row: item.row, email: item.email, error: `Invalid role: ${item.roleName}` });
+        continue;
+      }
+
+      await client.query('SAVEPOINT sp_bulk_row');
+      try {
+        const userRes = await client.query(
+          `INSERT INTO users (full_name, email, did, role_id, institution_id, account_status)
+           VALUES ($1, $2, $3, $4, $5, 'ACTIVE')
+           RETURNING id, full_name, email, did, institution_id, account_status, created_at`,
+          [item.fullName, item.email, item.did || null, roleId, institutionId || null]
+        );
+        const insertedUser = userRes.rows[0];
+
+        if (item.roleName === 'HOLDER' && item.studentProfile && institutionId) {
+          const sp = item.studentProfile;
+          await client.query(
+            `INSERT INTO student_profiles (
+              user_id, institution_id, roll_number, registration_number,
+              degree, branch, academic_year, graduation_year, cgpa,
+              father_name, mother_name, gender, aadhaar_masked, photo_reference,
+              medium_of_instruction, exam_month, exam_year, class_division
+            ) VALUES (
+              $1, $2, $3, $4,
+              $5, $6, $7, $8, $9,
+              $10, $11, $12, $13, $14,
+              $15, $16, $17, $18
+            )`,
+            [
+              insertedUser.id,
+              institutionId,
+              sp.rollNumber,
+              sp.registrationNumber,
+              sp.degree,
+              sp.branch,
+              sp.academicYear,
+              sp.graduationYear,
+              sp.cgpa,
+              sp.fatherName || '',
+              sp.motherName || '',
+              sp.gender || 'UNSPECIFIED',
+              sp.aadhaarMasked || '',
+              sp.photoReference || '',
+              sp.mediumOfInstruction || 'English',
+              sp.examMonth || '',
+              sp.examYear ?? null,
+              sp.classDivision || '',
+            ]
+          );
+        }
+
+        await client.query('RELEASE SAVEPOINT sp_bulk_row');
+        created.push({ ...insertedUser, role_name: item.roleName });
+      } catch (err) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_bulk_row');
+        errors.push({
+          row: item.row,
+          email: item.email,
+          error:
+            err.code === '23505'
+              ? 'Duplicate email, DID, roll number, or registration number.'
+              : err.message,
+        });
+      }
+    }
+
+    return { created, errors };
+  });
+}
+
+async function deleteUserById(id) {
+  const res = await query(`DELETE FROM users WHERE id = $1 RETURNING id, email, full_name`, [id]);
+  return res.rows[0] || null;
+}
+
+async function deleteUsersByRole(roleName) {
+  return withTransaction(async (client) => {
+    const countRes = await client.query(
+      `SELECT COUNT(*)::int AS total
+       FROM users u
+       JOIN roles r ON r.id = u.role_id
+       WHERE r.role_name = $1`,
+      [roleName]
+    );
+    const total = countRes.rows[0]?.total || 0;
+
+    const delRes = await client.query(
+      `DELETE FROM users u
+       USING roles r
+       WHERE u.role_id = r.id
+         AND r.role_name = $1
+         AND NOT EXISTS (SELECT 1 FROM certificate_templates ct WHERE ct.created_by = u.id)
+         AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.issuer_id = u.id OR c.holder_id = u.id)
+         AND NOT EXISTS (SELECT 1 FROM verification_logs vl WHERE vl.verifier_id = u.id)
+       RETURNING u.id`,
+      [roleName]
+    );
+
+    const deletedCount = delRes.rowCount || 0;
+    const skippedCount = Math.max(0, total - deletedCount);
+    return { deletedCount, skippedCount };
+  });
+}
+
 module.exports = {
   findUserById,
   findUserByDidAndRole,
@@ -496,7 +611,10 @@ module.exports = {
   listUsers,
   listHolders,
   createUser,
+  bulkCreateUsers,
   updateUser,
+  deleteUserById,
+  deleteUsersByRole,
   updateUserRole,
   updateUserStatus,
   touchLastLogin,

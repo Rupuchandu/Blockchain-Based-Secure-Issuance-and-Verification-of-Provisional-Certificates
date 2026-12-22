@@ -247,6 +247,27 @@ const verifyPresentationSchema = z.object({
   claimsOverride: z.record(z.any()).optional().nullable(),
 });
 
+const bulkUserItemSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full Name must be at least 2 characters.').max(255),
+  email: z.string().trim().email('Valid email address is required.').max(255),
+  did: z
+    .string()
+    .trim()
+    .max(255)
+    .refine((v) => v === '' || v.length >= 8, { message: 'DID must be at least 8 characters.' })
+    .optional()
+    .nullable(),
+  roleName: z.enum(['ISSUER', 'HOLDER']),
+  studentProfile: studentProfileSchema.optional().nullable(),
+});
+
+const bulkCreateUsersSchema = z.object({
+  users: z
+    .array(z.record(z.any()))
+    .min(1, 'At least one user record is required.')
+    .max(1000, 'Maximum 1000 users per bulk import.'),
+});
+
 module.exports = {
   challengeSchema,
   adminLoginSchema,
@@ -257,6 +278,8 @@ module.exports = {
   devWalletSignSchema,
   studentProfileSchema,
   createUserSchema,
+  bulkUserItemSchema,
+  bulkCreateUsersSchema,
   updateUserSchema,
   updateUserRoleSchema,
   updateUserStatusSchema,

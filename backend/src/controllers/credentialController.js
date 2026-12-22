@@ -60,7 +60,12 @@ function authorizeCredentialRead(credential, user) {
   }
   if (user.role === 'ADMIN') return;
   if (user.role === 'ISSUER' && credential.issuer_id === user.id) return;
-  if (user.role === 'HOLDER' && credential.holder_id === user.id) return;
+  if (user.role === 'HOLDER' && credential.holder_id === user.id) {
+    if (credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('This certificate has been revoked and removed from your wallet.');
+    }
+    return;
+  }
   throw new ForbiddenError('You are not authorized to access this credential.');
 }
 

@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
+import { ConfirmDialog } from '../../components/common/Modal';
 import { PageHeader, SectionCard } from '../../components/common/DashboardPrimitives';
 import { FailureDistributionChart, IssuanceTrendChart, VerificationActivityChart } from '../../components/charts/Charts';
 
@@ -12,8 +13,11 @@ export function AdminAnalyticsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [confirmClearAudit, setConfirmClearAudit] = useState(false);
+  const [clearingAudit, setClearingAudit] = useState(false);
 
-  useEffect(() => {
+  const loadAnalytics = useCallback(() => {
     setLoading(true);
     Promise.all([api.get('/dashboard/admin?range=90'), api.get(`/logs/audit?page=${page}&limit=15`)])
       .then(([dRes, aRes]) => {
@@ -24,6 +28,27 @@ export function AdminAnalyticsPage() {
       .finally(() => setLoading(false));
   }, [page]);
 
+  useEffect(() => {
+    loadAnalytics();
+  }, [loadAnalytics]);
+
+  const handleClearAuditLogs = async () => {
+    setClearingAudit(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await api.delete('/logs/audit');
+      setSuccess(`Removed ${res.data?.deletedCount ?? 0} security audit log record(s).`);
+      setConfirmClearAudit(false);
+      setPage(1);
+      loadAnalytics();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setClearingAudit(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
@@ -32,6 +57,7 @@ export function AdminAnalyticsPage() {
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[18px]">
         <SectionCard title="Verification Outcomes (90d)">
@@ -47,8 +73,16 @@ export function AdminAnalyticsPage() {
       </SectionCard>
 
       <div className="card-surface overflow-hidden">
-        <div className="px-6 py-5 border-b border-[#D6E5E0]">
+        <div className="px-6 py-5 border-b border-[#D6E5E0] flex items-center justify-between gap-3 flex-wrap">
           <h3 className="font-display text-[17px] font-bold text-[#0D2B2C]">Immutable Security Audit Log</h3>
+          <button
+            type="button"
+            disabled={audit.total === 0}
+            onClick={() => setConfirmClearAudit(true)}
+            className="pc-btn px-4 py-2 text-xs bg-[#FFE6DF] text-[#C2401F] border border-[#FF6B4A]/40 hover:bg-[#FFD4C8] disabled:opacity-50"
+          >
+            Remove All Audit Logs
+          </button>
         </div>
         <DataTable
           loading={loading}
@@ -72,6 +106,17 @@ export function AdminAnalyticsPage() {
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={confirmClearAudit}
+        onClose={() => setConfirmClearAudit(false)}
+        onConfirm={handleClearAuditLogs}
+        loading={clearingAudit}
+        danger
+        title="Remove All Security Audit Logs"
+        message={`This will permanently remove all ${audit.total} security audit log records. Continue?`}
+        confirmLabel="Remove All"
+      />
     </div>
   );
 }

@@ -158,7 +158,7 @@ async function getHolderDashboardData(holderId) {
   const [statsRes, certsRes, sharesRes] = await Promise.all([
     query(
       `SELECT
-        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1) AS total_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status != 'REVOKED') AS total_certificates,
         (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status IN ('ISSUED', 'DELIVERED') AND (expires_at IS NULL OR expires_at > NOW())) AS active_certificates,
         (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND (credential_status = 'EXPIRED' OR (expires_at IS NOT NULL AND expires_at <= NOW()))) AS expired_certificates,
         (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status = 'REVOKED') AS revoked_certificates,
@@ -172,6 +172,7 @@ async function getHolderDashboardData(holderId) {
        JOIN institutions i ON i.id = c.institution_id
        JOIN certificate_templates ct ON ct.id = c.template_id
        WHERE c.holder_id = $1
+         AND c.credential_status != 'REVOKED'
        ORDER BY c.created_at DESC`,
       [holderId]
     ),

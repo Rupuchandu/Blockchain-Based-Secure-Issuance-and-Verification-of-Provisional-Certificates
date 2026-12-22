@@ -238,10 +238,40 @@ async function findFailedVerificationById(id) {
   return res.rows[0] || null;
 }
 
+async function deleteVerificationLogById(id) {
+  return withTransaction(async (client) => {
+    await client.query(`DELETE FROM failed_verification_logs WHERE verification_log_id = $1`, [id]);
+    const res = await client.query(`DELETE FROM verification_logs WHERE id = $1 RETURNING id`, [id]);
+    return Boolean(res.rows[0]);
+  });
+}
+
+async function deleteAllVerificationLogs() {
+  return withTransaction(async (client) => {
+    await client.query(`DELETE FROM failed_verification_logs`);
+    const res = await client.query(`DELETE FROM verification_logs`);
+    return { deletedCount: res.rowCount || 0 };
+  });
+}
+
+async function deleteFailedVerificationById(id) {
+  const res = await query(`DELETE FROM failed_verification_logs WHERE id = $1 RETURNING id`, [id]);
+  return Boolean(res.rows[0]);
+}
+
+async function deleteAllFailedVerifications() {
+  const res = await query(`DELETE FROM failed_verification_logs`);
+  return { deletedCount: res.rowCount || 0 };
+}
+
 module.exports = {
   recordVerificationAttempt,
   listVerificationLogs,
   findVerificationById,
   listFailedVerifications,
   findFailedVerificationById,
+  deleteVerificationLogById,
+  deleteAllVerificationLogs,
+  deleteFailedVerificationById,
+  deleteAllFailedVerifications,
 };

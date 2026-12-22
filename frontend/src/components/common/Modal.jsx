@@ -1,16 +1,17 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 
 export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
   if (!open) return null;
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2B2C]/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
     >
       <div
-        className={`animate-toast w-full ${maxWidth} bg-white rounded-[22px] border border-[#D6E5E0] shadow-elevated overflow-hidden`}
+        className={`animate-toast pointer-events-auto w-full ${maxWidth} bg-white rounded-[22px] border border-[#D6E5E0] shadow-elevated overflow-hidden`}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#D6E5E0]">
           <h3 id="modal-title" className="font-display text-[17px] font-bold text-[#0D2B2C]">
@@ -27,7 +28,8 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' })
         </div>
         <div className="p-6 max-h-[80vh] overflow-y-auto">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

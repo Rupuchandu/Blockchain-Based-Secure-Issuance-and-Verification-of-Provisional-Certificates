@@ -4,6 +4,7 @@ const { authenticateSession, requireRole, requirePermission, validateRequest } =
 const {
   studentProfileSchema,
   createUserSchema,
+  bulkCreateUsersSchema,
   updateUserSchema,
   updateUserRoleSchema,
   updateUserStatusSchema,
@@ -28,8 +29,11 @@ router.patch(
 
 router.get('/', requirePermission(PERMISSIONS.USERS_MANAGE), userController.listUsers);
 router.post('/', requirePermission(PERMISSIONS.USERS_MANAGE), validateRequest(createUserSchema), userController.createUser);
+router.post('/bulk', requirePermission(PERMISSIONS.USERS_MANAGE), validateRequest(bulkCreateUsersSchema), userController.bulkCreateUsers);
+router.delete('/role/:roleName', requirePermission(PERMISSIONS.USERS_MANAGE), userController.deleteUsersByRole);
 router.get('/:id', requirePermission(PERMISSIONS.USERS_MANAGE), userController.getUser);
 router.patch('/:id', requirePermission(PERMISSIONS.USERS_MANAGE), validateRequest(updateUserSchema), userController.updateUser);
+router.delete('/:id', requirePermission(PERMISSIONS.USERS_MANAGE), userController.deleteUser);
 router.patch(
   '/:id/role',
   requirePermission(PERMISSIONS.ROLES_ASSIGN),

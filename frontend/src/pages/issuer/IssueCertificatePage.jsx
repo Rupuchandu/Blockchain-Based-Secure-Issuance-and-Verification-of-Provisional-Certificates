@@ -18,8 +18,6 @@ const EMPTY_FORM = {
   branch: '',
   academicYear: '',
   graduationYear: '',
-  examMonth: '',
-  examYear: '',
   classDivision: '',
   mediumOfInstruction: '',
   cgpa: '',
@@ -97,7 +95,7 @@ export function IssueCertificatePage() {
         gender: form.gender || 'UNSPECIFIED',
         aadhaarMasked,
         graduationYear: form.graduationYear ? Number(form.graduationYear) : undefined,
-        examYear: form.examYear ? Number(form.examYear) : form.graduationYear ? Number(form.graduationYear) : undefined,
+        examYear: form.graduationYear ? Number(form.graduationYear) : undefined,
         cgpa: form.cgpa ? Number(form.cgpa) : undefined,
       });
       const url = URL.createObjectURL(blob);
@@ -126,7 +124,7 @@ export function IssueCertificatePage() {
         ...form,
         gender: form.gender || 'UNSPECIFIED',
         graduationYear: Number(form.graduationYear),
-        examYear: form.examYear ? Number(form.examYear) : Number(form.graduationYear),
+        examYear: Number(form.graduationYear),
         cgpa: Number(form.cgpa),
         validityMonths: form.validityMonths !== '' ? Number(form.validityMonths) : undefined,
         mediumOfInstruction: form.mediumOfInstruction || undefined,
@@ -327,23 +325,6 @@ export function IssueCertificatePage() {
               <input
                 value={form.classDivision}
                 onChange={(e) => setForm({ ...form, classDivision: e.target.value })}
-                className="pc-input w-full px-3.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block mb-1.5">Examination Month</label>
-              <input
-                value={form.examMonth}
-                onChange={(e) => setForm({ ...form, examMonth: e.target.value })}
-                className="pc-input w-full px-3.5 py-2"
-              />
-            </div>
-            <div>
-              <label className="block mb-1.5">Examination Year</label>
-              <input
-                type="number"
-                value={form.examYear}
-                onChange={(e) => setForm({ ...form, examYear: e.target.value })}
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>

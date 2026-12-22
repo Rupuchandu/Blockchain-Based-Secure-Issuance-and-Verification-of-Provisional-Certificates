@@ -60,7 +60,11 @@ export function HolderCertificatesPage() {
     if (search.trim()) params.set('search', search.trim());
     api
       .get(`/holder/credentials?${params}`)
-      .then((res) => setData(res.data))
+      .then((res) => {
+        const payload = res.data || { items: [], total: 0, page: 1, limit: 20 };
+        const nonRevoked = (payload.items || []).filter((item) => item.credential_status !== 'REVOKED');
+        setData({ ...payload, items: nonRevoked });
+      })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
   }, [search]);
@@ -106,13 +110,15 @@ export function HolderCertificatesPage() {
               label: 'Actions',
               render: (c) => (
                 <div className="flex items-center gap-3 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => openQuickView(c)}
-                    className="text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
-                  >
-                    Quick View
-                  </button>
+                  {c.credential_status !== 'REVOKED' && (
+                    <button
+                      type="button"
+                      onClick={() => openQuickView(c)}
+                      className="text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
+                    >
+                      Quick View
+                    </button>
+                  )}
                   <Link
                     to={`/holder/certificates/${c.id}`}
                     className="text-[#5F7A78] hover:text-[#0D2B2C]"

@@ -140,10 +140,62 @@ async function listAuditLogs(req, res, next) {
   }
 }
 
+async function deleteVerificationLog(req, res, next) {
+  try {
+    const deleted = await verificationRepo.deleteVerificationLogById(req.params.id);
+    if (!deleted) throw new NotFoundError('Verification log not found.');
+    return sendSuccess(res, 200, 'Verification log deleted successfully.', { id: req.params.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteAllVerificationLogs(req, res, next) {
+  try {
+    const result = await verificationRepo.deleteAllVerificationLogs();
+    return sendSuccess(res, 200, 'All verification logs deleted successfully.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteFailedVerification(req, res, next) {
+  try {
+    const deleted = await verificationRepo.deleteFailedVerificationById(req.params.id);
+    if (!deleted) throw new NotFoundError('Failed verification log not found.');
+    return sendSuccess(res, 200, 'Failed verification log deleted successfully.', { id: req.params.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteAllFailedVerifications(req, res, next) {
+  try {
+    const result = await verificationRepo.deleteAllFailedVerifications();
+    return sendSuccess(res, 200, 'All failed verification logs deleted successfully.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteAllAuditLogs(req, res, next) {
+  try {
+    const result = await auditRepo.deleteAllAuditLogs();
+    return sendSuccess(res, 200, 'All security audit logs removed successfully.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   listVerificationLogs,
   listFailedVerifications,
   getFailedVerificationDetail,
   exportFailedVerificationsCsv,
   listAuditLogs,
+  deleteVerificationLog,
+  deleteAllVerificationLogs,
+  deleteFailedVerification,
+  deleteAllFailedVerifications,
+  deleteAllAuditLogs,
 };

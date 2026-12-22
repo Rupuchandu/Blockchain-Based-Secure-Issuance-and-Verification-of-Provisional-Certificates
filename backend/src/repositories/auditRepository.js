@@ -57,7 +57,13 @@ async function listAuditLogs({ search = '', result = '', page = 1, limit = 20 })
   };
 }
 
+async function deleteAllAuditLogs() {
+  const res = await query(`DELETE FROM audit_logs`);
+  return { deletedCount: res.rowCount || 0 };
+}
+
 module.exports = {
   logEvent,
   listAuditLogs,
+  deleteAllAuditLogs,
 };

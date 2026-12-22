@@ -786,12 +786,23 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.equal(failedLogsRes.status, 200);
     assert.ok(failedLogsRes.body.data.total >= 1);
 
-    // 7. Holder downloads PDF certificate, Verifier is blocked (403)
-    const pdfRes = await request(app)
+    // 7. Revoked certificate is removed from Holder's portal & Quick View (404), Issuer can still download PDF (200), Verifier is blocked (403)
+    const holderListAfterRevoke = await request(app)
+      .get('/api/v1/holder/credentials')
+      .set('Cookie', holderAuth.cookie);
+    assert.equal(holderListAfterRevoke.status, 200);
+    assert.equal(holderListAfterRevoke.body.data.items.some((i) => i.id === cred.id), false);
+
+    const holderRevokedPdf = await request(app)
       .get(`/api/v1/credentials/${cred.id}/download`)
       .set('Cookie', holderAuth.cookie);
-    assert.equal(pdfRes.status, 200);
-    assert.ok(pdfRes.headers['content-type'].includes('application/pdf'));
+    assert.equal(holderRevokedPdf.status, 404);
+
+    const issuerPdfRes = await request(app)
+      .get(`/api/v1/credentials/${cred.id}/download`)
+      .set('Cookie', issuerAuth.cookie);
+    assert.equal(issuerPdfRes.status, 200);
+    assert.ok(issuerPdfRes.headers['content-type'].includes('application/pdf'));
 
     const verifierPdfBlocked = await request(app)
       .get(`/api/v1/credentials/${cred.id}/download`)

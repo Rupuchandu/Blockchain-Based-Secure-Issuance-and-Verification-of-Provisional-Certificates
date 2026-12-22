@@ -15,6 +15,7 @@ async function listMyCredentials(req, res, next) {
     const data = await credentialRepo.listCredentials({
       holderId: req.user.id,
       status,
+      excludeRevoked: true,
       search,
       page,
       limit,
@@ -28,7 +29,9 @@ async function listMyCredentials(req, res, next) {
 async function getMyCredential(req, res, next) {
   try {
     const credential = await credentialRepo.findCredentialById(req.params.id);
-    if (!credential) throw new NotFoundError('Credential not found.');
+    if (!credential || credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('Credential not found.');
+    }
     if (credential.holder_id !== req.user.id) {
       throw new ForbiddenError('You can only access your own certificates.');
     }
@@ -41,7 +44,9 @@ async function getMyCredential(req, res, next) {
 async function shareCredential(req, res, next) {
   try {
     const credential = await credentialRepo.findCredentialById(req.params.id);
-    if (!credential) throw new NotFoundError('Credential not found.');
+    if (!credential || credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('Credential not found.');
+    }
     if (credential.holder_id !== req.user.id) {
       throw new ForbiddenError('You can only share your own certificates.');
     }
