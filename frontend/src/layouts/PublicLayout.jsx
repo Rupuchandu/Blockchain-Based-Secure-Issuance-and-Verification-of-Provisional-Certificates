@@ -150,7 +150,7 @@ export function PublicLayout() {
               </li>
               <li>
                 <Link to="/login" className="hover:text-[#7FD8C4] transition">
-                  Passwordless Login
+                  Portal Login
                 </Link>
               </li>
             </ul>
@@ -160,7 +160,7 @@ export function PublicLayout() {
             <h4 className="font-display text-sm font-bold text-white mb-3">Trust & Privacy</h4>
             <ul className="space-y-2 text-sm text-[#CFE9E2]">
               <li>Zero-PII Ledger Architecture</li>
-              <li>VC-Based Passwordless Auth</li>
+              <li>Email & Password Authentication</li>
               <li>BCovrin Test Network & Hyperledger Indy</li>
               <li>
                 <Link to="/verify/deep-link" className="hover:text-[#7FD8C4] transition">

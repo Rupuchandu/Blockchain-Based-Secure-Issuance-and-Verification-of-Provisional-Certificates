@@ -8,7 +8,7 @@ function validateEnv() {
   const required = ['DATABASE_URL', 'SESSION_SECRET'];
 
   if (nodeEnv === 'production') {
-    required.push('FRONTEND_URL', 'IDS_API_BASE_URL', 'IDS_ISSUER_DID');
+    required.push('FRONTEND_URL', 'IDS_API_BASE_URL', 'IDS_API_KEY', 'IDS_ISSUER_DID');
   }
 
   const missing = required.filter((key) => !process.env[key] || String(process.env[key]).trim() === '');
@@ -19,6 +19,13 @@ function validateEnv() {
   const integrationMode = process.env.CREDENTIAL_INTEGRATION_MODE || (nodeEnv === 'production' ? 'real' : 'development_mock');
   if (nodeEnv === 'production' && integrationMode !== 'real') {
     throw new Error('SECURITY VIOLATION: CREDENTIAL_INTEGRATION_MODE must be "real" in production. Simulated fallback is prohibited.');
+  }
+  const authIntegrationMode = process.env.AUTH_INTEGRATION_MODE || integrationMode;
+  if (!['real', 'development_mock'].includes(authIntegrationMode)) {
+    throw new Error('AUTH_INTEGRATION_MODE must be "real" or "development_mock".');
+  }
+  if (nodeEnv === 'production' && authIntegrationMode !== 'real') {
+    throw new Error('SECURITY VIOLATION: AUTH_INTEGRATION_MODE must be "real" in production.');
   }
 
   return {
@@ -39,7 +46,10 @@ function validateEnv() {
     idsApiKey: process.env.IDS_API_KEY || '',
     idsIssuerDid: process.env.IDS_ISSUER_DID || '',
     idsWalletReference: process.env.IDS_WALLET_REFERENCE || '',
+    idsSchemaId: process.env.IDS_SCHEMA_ID || '',
+    idsCredentialDefinitionId: process.env.IDS_CREDENTIAL_DEFINITION_ID || '',
     credentialIntegrationMode: integrationMode,
+    authIntegrationMode,
   };
 }
 

@@ -1,4 +1,4 @@
-const { query } = require('../config/db');
+const { query, withTransaction } = require('../config/db');
 
 async function createAuthChallenge({ challengeHash, requestReference, intendedRole, expiresAt }) {
   const res = await query(
@@ -19,6 +19,7 @@ async function consumeAuthChallenge(challengeHash, intendedRole) {
      SET used_at = (NOW() AT TIME ZONE 'UTC')
      WHERE challenge_hash = $1
        AND intended_role = $2
+       AND qr_status IS NULL
        AND used_at IS NULL
        AND expires_at > (NOW() AT TIME ZONE 'UTC')
      RETURNING id, request_reference, intended_role, expires_at, used_at`,

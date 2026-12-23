@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
+import { ConfirmDialog } from '../../components/common/Modal';
 import { PageHeader, SectionCard } from '../../components/common/DashboardPrimitives';
 import { FailureDistributionChart, IssuanceTrendChart, VerificationActivityChart } from '../../components/charts/Charts';
+import { IconTrash } from '../../components/common/Icons';
 
 export function AdminAnalyticsPage() {
   const [dash, setDash] = useState(null);
@@ -12,8 +14,11 @@ export function AdminAnalyticsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const loadAnalytics = useCallback(() => {
     setLoading(true);
     Promise.all([api.get('/dashboard/admin?range=90'), api.get(`/logs/audit?page=${page}&limit=15`)])
       .then(([dRes, aRes]) => {
@@ -24,6 +29,32 @@ export function AdminAnalyticsPage() {
       .finally(() => setLoading(false));
   }, [page]);
 
+  useEffect(() => {
+    loadAnalytics();
+  }, [loadAnalytics]);
+
+  const handleDeleteAudit = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/logs/audit/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      setAudit((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess('Audit log entry deleted.');
+      setDeleteTarget(null);
+      loadAnalytics();
+    } catch (err) {
+      setError(err.message || 'Unable to delete audit log entry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
@@ -32,6 +63,7 @@ export function AdminAnalyticsPage() {
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[18px]">
         <SectionCard title="Verification Outcomes (90d)">
@@ -69,9 +101,35 @@ export function AdminAnalyticsPage() {
               label: 'Timestamp (UTC)',
               render: (r) => new Date(r.created_at).toLocaleString(),
             },
+            {
+              key: 'actions',
+              label: 'Actions',
+              render: (r) => (
+                <button
+                  type="button"
+                  title="Delete entry"
+                  aria-label={`Delete audit log ${r.action}`}
+                  onClick={() => setDeleteTarget(r)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
+            },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteAudit}
+        loading={busy}
+        danger
+        title="Delete Audit Log Entry"
+        message={`Delete this audit log entry (${deleteTarget?.action || ''})? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

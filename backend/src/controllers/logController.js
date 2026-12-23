@@ -15,6 +15,7 @@ async function listVerificationLogs(req, res, next) {
   try {
     const { status = '', method = '', search = '', page = 1, limit = 15 } = req.query;
     const data = await verificationRepo.listVerificationLogs({
+      isAdminView: true,
       status,
       method,
       search,
@@ -22,6 +23,36 @@ async function listVerificationLogs(req, res, next) {
       limit: Math.min(50, Math.max(1, Number(limit))),
     });
     return sendSuccess(res, 200, 'Verification logs retrieved.', data);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteVerificationLog(req, res, next) {
+  try {
+    const deleted = await verificationRepo.deleteVerificationForAdmin(req.params.id);
+    if (!deleted) throw new NotFoundError('Verification log not found.');
+    return sendSuccess(res, 200, 'Verification log deleted successfully.', { id: deleted.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteFailedVerification(req, res, next) {
+  try {
+    const hidden = await verificationRepo.hideFailedVerificationLog(req.params.id, req.user.id);
+    if (!hidden) throw new NotFoundError('Failed verification log not found.');
+    return sendSuccess(res, 200, 'Failed verification log deleted successfully.', { id: hidden.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function deleteAuditLog(req, res, next) {
+  try {
+    const hidden = await auditRepo.hideAuditLog(req.params.id, req.user.id);
+    if (!hidden) throw new NotFoundError('Audit log entry not found.');
+    return sendSuccess(res, 200, 'Audit log entry deleted successfully.', { id: hidden.id });
   } catch (err) {
     return next(err);
   }
@@ -140,8 +171,11 @@ async function listAuditLogs(req, res, next) {
 
 module.exports = {
   listVerificationLogs,
+  deleteVerificationLog,
   listFailedVerifications,
+  deleteFailedVerification,
   getFailedVerificationDetail,
   exportFailedVerificationsCsv,
   listAuditLogs,
+  deleteAuditLog,
 };

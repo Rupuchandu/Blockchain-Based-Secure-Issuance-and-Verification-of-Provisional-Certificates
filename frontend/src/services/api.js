@@ -10,6 +10,11 @@ export function getApiBaseUrl() {
   return API_BASE;
 }
 
+export function getApiAssetUrl(path) {
+  if (!path || !path.startsWith('/api/v1/')) return path;
+  return `${API_BASE.replace(/\/+$/, '')}${path.slice('/api/v1'.length)}`;
+}
+
 export class ApiError extends Error {
   constructor(status, code, message, details = [], data = null) {
     super(message);
@@ -25,8 +30,10 @@ export async function apiRequest(path, { method = 'GET', body = null, headers = 
   const reqHeaders = {
     ...headers,
   };
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const isBlob = typeof Blob !== 'undefined' && body instanceof Blob;
 
-  if (body !== null && !(body instanceof FormData)) {
+  if (body !== null && !isFormData && !isBlob) {
     reqHeaders['Content-Type'] = 'application/json';
   }
 
@@ -38,7 +45,7 @@ export async function apiRequest(path, { method = 'GET', body = null, headers = 
     method: upperMethod,
     credentials: 'include',
     headers: reqHeaders,
-    body: body !== null ? (body instanceof FormData ? body : JSON.stringify(body)) : undefined,
+    body: body !== null ? (isFormData || isBlob ? body : JSON.stringify(body)) : undefined,
   });
 
   const contentType = response.headers.get('content-type') || '';

@@ -4,7 +4,7 @@ import { api, getApiBaseUrl } from '../../services/api';
 import { AlertBanner, StatCard } from '../../components/common/Toast';
 import { DashboardHeroBanner } from '../../components/common/DashboardPrimitives';
 import { StatusBadge } from '../../components/common/StatusBadge';
-import { Modal } from '../../components/common/Modal';
+import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import {
   IconAlert,
@@ -13,6 +13,7 @@ import {
   IconDownload,
   IconQr,
   IconShare,
+  IconTrash,
 } from '../../components/common/Icons';
 
 export function HolderDashboard() {
@@ -22,6 +23,7 @@ export function HolderDashboard() {
   const [success, setSuccess] = useState('');
   const [selectedCert, setSelectedCert] = useState(null);
   const [shareModal, setShareModal] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [sharingBusy, setSharingBusy] = useState(false);
 
   const load = () => {
@@ -53,6 +55,28 @@ export function HolderDashboard() {
       load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+
+  const handleDeleteCert = async () => {
+    if (!deleteTarget) return;
+    setSharingBusy(true);
+    setError('');
+    try {
+      await api.delete(`/holder/credentials/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const identifier = deleteTarget.credential_identifier;
+      setData((prev) => prev ? {
+        ...prev,
+        certificates: (prev.certificates || []).filter((item) => item.id !== deletedId),
+      } : prev);
+      setSuccess(`Certificate ${identifier} was deleted.`);
+      setDeleteTarget(null);
+      load();
+    } catch (err) {
+      setError(err.message || 'Unable to delete certificate.');
     } finally {
       setSharingBusy(false);
     }
@@ -142,6 +166,12 @@ export function HolderDashboard() {
                     <StatusBadge value={cert.credential_status} />
                   </div>
 
+                  {cert.credential_status === 'REVOKED' && (
+                    <div className="rounded-[12px] bg-[#FFE6DF] border border-[#FF6B4A]/40 px-3.5 py-2 text-xs font-semibold text-[#C2401F]">
+                      This certificate has been revoked by the issuing authority/administrator and is no longer valid for sharing.
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 gap-3 bg-[#EEF5F2] border border-[#D6E5E0] rounded-[16px] p-4 text-xs">
                     <div>
                       <span className="text-[#5F7A78] block">Degree & Branch</span>
@@ -182,28 +212,51 @@ export function HolderDashboard() {
                   >
                     <IconDownload className="w-3.5 h-3.5" /> Download PDF
                   </a>
-                  <button
-                    type="button"
-                    disabled={sharingBusy}
-                    onClick={() => handleQuickShare(cert, 'QR_CODE')}
-                    className="pc-btn pc-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
-                  >
-                    <IconQr className="w-3.5 h-3.5" /> Generate QR
-                  </button>
-                  <button
-                    type="button"
-                    disabled={sharingBusy}
-                    onClick={() => handleQuickShare(cert, 'DEEP_LINK')}
-                    className="pc-btn px-3.5 py-2 text-xs bg-[#DCF5EE] text-[#0B7A60] border border-[#7FD8C4]/50 hover:bg-[#c8efe4]"
-                  >
-                    Copy Link
-                  </button>
+                  {cert.credential_status !== 'REVOKED' && cert.ids_offer_short_url && cert.delivery_status !== 'DELIVERED' && (
+                    <a
+                      href={cert.ids_offer_short_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="pc-btn pc-btn-teal px-3.5 py-2 text-xs"
+                    >
+                      Accept in Wallet
+                    </a>
+                  )}
+                  {cert.credential_status !== 'REVOKED' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={sharingBusy}
+                        onClick={() => handleQuickShare(cert, 'QR_CODE')}
+                        className="pc-btn pc-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs"
+                      >
+                        <IconQr className="w-3.5 h-3.5" /> Generate QR
+                      </button>
+                      <button
+                        type="button"
+                        disabled={sharingBusy}
+                        onClick={() => handleQuickShare(cert, 'DEEP_LINK')}
+                        className="pc-btn px-3.5 py-2 text-xs bg-[#DCF5EE] text-[#0B7A60] border border-[#7FD8C4]/50 hover:bg-[#c8efe4]"
+                      >
+                        Copy Link
+                      </button>
+                    </>
+                  )}
                   <Link
                     to={`/holder/certificates/${cert.id}`}
                     className="px-2.5 py-2 text-xs font-bold text-[#0D3B3D] hover:underline"
                   >
                     Details
                   </Link>
+                  <button
+                    type="button"
+                    title="Delete certificate"
+                    aria-label={`Delete ${cert.credential_identifier}`}
+                    onClick={() => setDeleteTarget(cert)}
+                    className="ml-auto text-[#C2401F] hover:text-[#9E3017] p-1.5 rounded-md"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             );
@@ -257,6 +310,16 @@ export function HolderDashboard() {
           </div>
         )}
       </Modal>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteCert}
+        loading={sharingBusy}
+        danger
+        title="Delete Certificate"
+        message={`Delete ${deleteTarget?.credential_identifier || 'this certificate'} from your portal? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

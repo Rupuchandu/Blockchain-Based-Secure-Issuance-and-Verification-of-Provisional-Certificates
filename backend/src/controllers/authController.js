@@ -16,6 +16,20 @@ function cookieOptions() {
   };
 }
 
+async function login(req, res, next) {
+  try {
+    const result = await authService.loginWithPassword(req.body);
+    res.cookie(SESSION_COOKIE_NAME, result.sessionToken, cookieOptions());
+    return sendSuccess(res, 200, 'Signed in successfully.', {
+      user: result.user,
+      csrfToken: result.csrfToken,
+      expiresAt: result.expiresAt,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function createChallenge(req, res, next) {
   try {
     const result = await authService.createLoginChallenge(req.body.intendedRole);
@@ -53,17 +67,47 @@ async function devWalletSign(req, res, next) {
 
 async function getSession(req, res, next) {
   try {
+    const rawSessionToken = req.cookies?.[SESSION_COOKIE_NAME];
+    if (!rawSessionToken) {
+      return sendSuccess(res, 200, 'No active session.', {
+        authenticated: false,
+        user: null,
+        integrationMode: env.credentialIntegrationMode,
+        authIntegrationMode: env.authIntegrationMode,
+      });
+    }
+
+    const session = await sessionRepo.findActiveSessionByTokenHash(sha256Hex(rawSessionToken));
+    if (!session || session.account_status !== 'ACTIVE') {
+      res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+      return sendSuccess(res, 200, 'No active session.', {
+        authenticated: false,
+        user: null,
+        integrationMode: env.credentialIntegrationMode,
+        authIntegrationMode: env.authIntegrationMode,
+      });
+    }
+
     // Issue a fresh CSRF token tied to the active session or reuse safe rotation
     const rawCsrf = generateSecureToken(24);
     const { query } = require('../config/db');
-    await query(`UPDATE sessions SET csrf_token_hash = $2 WHERE id = $1`, [req.session.id, sha256Hex(rawCsrf)]);
+    await query(`UPDATE sessions SET csrf_token_hash = $2 WHERE id = $1`, [session.session_id, sha256Hex(rawCsrf)]);
 
     return sendSuccess(res, 200, 'Session active.', {
       authenticated: true,
-      user: req.user,
+      user: {
+        id: session.user_id,
+        fullName: session.full_name,
+        email: session.email,
+        did: session.did,
+        role: session.role_name,
+        institutionId: session.institution_id,
+        accountStatus: session.account_status,
+      },
       csrfToken: rawCsrf,
-      expiresAt: req.session.expiresAt,
+      expiresAt: session.expires_at,
       integrationMode: env.credentialIntegrationMode,
+      authIntegrationMode: env.authIntegrationMode,
     });
   } catch (err) {
     return next(err);
@@ -91,6 +135,7 @@ async function logout(req, res, next) {
 }
 
 module.exports = {
+  login,
   createChallenge,
   verifyProof,
   devWalletSign,

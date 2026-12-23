@@ -45,6 +45,31 @@ async function verifyPresentation(req, res, next) {
   }
 }
 
+async function createWalletProofRequest(req, res, next) {
+  try {
+    const result = await verificationService.createIdsWalletProofRequest({
+      credentialIdentifier: req.body.credentialIdentifier,
+      verifierId: req.user.id,
+    });
+    return sendSuccess(res, 201, 'e-IDStack wallet proof request created.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function pollWalletProofRequest(req, res, next) {
+  try {
+    const result = await verificationService.pollIdsWalletProofRequest({
+      requestId: req.params.id,
+      verifierId: req.user.id,
+      isAdmin: req.user.role === 'ADMIN',
+    });
+    return sendSuccess(res, 200, 'e-IDStack proof request status retrieved.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function getVerificationHistory(req, res, next) {
   try {
     const { status = '', method = '', search = '', page = 1, limit = 15 } = req.query;
@@ -75,10 +100,23 @@ async function getVerificationDetail(req, res, next) {
   }
 }
 
+async function deleteVerificationHistory(req, res, next) {
+  try {
+    const deleted = await verificationRepo.deleteVerificationForVerifier(req.params.id, req.user.id);
+    if (!deleted) throw new NotFoundError('Verification record not found.');
+    return sendSuccess(res, 200, 'Verification history entry deleted successfully.', { id: deleted.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   verifyQr,
   verifyLink,
   verifyPresentation,
+  createWalletProofRequest,
+  pollWalletProofRequest,
   getVerificationHistory,
+  deleteVerificationHistory,
   getVerificationDetail,
 };

@@ -43,8 +43,19 @@ async function getRecord(req, res, next) {
   }
 }
 
+async function deleteRecord(req, res, next) {
+  try {
+    const deleted = await credentialRepo.deleteBlockchainRecord(req.params.id);
+    if (!deleted) throw new NotFoundError('Blockchain record not found.');
+    return sendSuccess(res, 200, 'Ledger record deleted successfully.', { id: deleted.id });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   getStatus,
   listRecords,
   getRecord,
+  deleteRecord,
 };

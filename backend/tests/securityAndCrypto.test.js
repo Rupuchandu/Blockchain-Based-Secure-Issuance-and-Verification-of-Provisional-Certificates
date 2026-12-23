@@ -5,6 +5,9 @@ const {
   hashCredentialClaims,
   sha256Hex,
   generateSecureToken,
+  generateUniqueDid,
+  hashPassword,
+  verifyPassword,
 } = require('../src/utils/crypto');
 const { ROLES, PERMISSIONS, hasPermission } = require('../src/config/permissions');
 
@@ -49,6 +52,24 @@ describe('Canonical SHA-256 Hashing & Integrity', () => {
     assert.notEqual(t1, t2);
     assert.ok(t1.length >= 40);
   });
+
+  it('generates unique Indy/BCovrin-format DIDs', () => {
+    const d1 = generateUniqueDid();
+    const d2 = generateUniqueDid();
+    assert.match(d1, /^did:indy:bcovrin:test:[1-9A-HJ-NP-Za-km-z]{22}$/);
+    assert.match(d2, /^did:indy:bcovrin:test:[1-9A-HJ-NP-Za-km-z]{22}$/);
+    assert.notEqual(d1, d2);
+  });
+
+  it('hashes and verifies passwords with per-user scrypt salts', () => {
+    const h1 = hashPassword('StrongPass!23');
+    const h2 = hashPassword('StrongPass!23');
+    assert.ok(h1.startsWith('scrypt:'));
+    assert.notEqual(h1, h2);
+    assert.equal(verifyPassword('StrongPass!23', h1), true);
+    assert.equal(verifyPassword('WrongPass!23', h1), false);
+    assert.equal(verifyPassword('StrongPass!23', null), false);
+  });
 });
 
 describe('Server-Side RBAC Permission Matrix', () => {
@@ -56,6 +77,7 @@ describe('Server-Side RBAC Permission Matrix', () => {
     assert.equal(hasPermission(ROLES.ADMIN, PERMISSIONS.USERS_MANAGE), true);
     assert.equal(hasPermission(ROLES.ADMIN, PERMISSIONS.LOGS_FAILURE_VIEW), true);
     assert.equal(hasPermission(ROLES.ADMIN, PERMISSIONS.CREDENTIALS_ISSUE), false);
+    assert.equal(hasPermission(ROLES.ADMIN, PERMISSIONS.CREDENTIALS_REVOKE), true);
     assert.equal(hasPermission(ROLES.ADMIN, PERMISSIONS.TEMPLATES_MANAGE), false);
     assert.equal(hasPermission(ROLES.ADMIN, PERMISSIONS.CREDENTIALS_VERIFY), false);
   });

@@ -7,6 +7,7 @@ import { AlertBanner } from '../../components/common/Toast';
 import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
+import { IconTrash } from '../../components/common/Icons';
 
 export function IssuerTemplatesPage() {
   const [data, setData] = useState({ items: [], total: 0, page: 1, limit: 20 });
@@ -16,7 +17,7 @@ export function IssuerTemplatesPage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [previewTpl, setPreviewTpl] = useState(null);
-  const [archiveTarget, setArchiveTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const loadTemplates = useCallback(async () => {
@@ -52,16 +53,24 @@ export function IssuerTemplatesPage() {
     }
   };
 
-  const handleArchive = async () => {
-    if (!archiveTarget) return;
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
     setBusy(true);
+    setError('');
     try {
-      await api.patch(`/templates/${archiveTarget.id}/archive`, {});
-      setSuccess(`Archived template "${archiveTarget.template_name}".`);
-      setArchiveTarget(null);
-      loadTemplates();
+      await api.delete(`/templates/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const deletedName = deleteTarget.template_name;
+      setData((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess(`Deleted template "${deletedName}".`);
+      setDeleteTarget(null);
+      await loadTemplates();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Unable to delete template.');
     } finally {
       setBusy(false);
     }
@@ -147,15 +156,15 @@ export function IssuerTemplatesPage() {
                   >
                     Duplicate
                   </button>
-                  {t.status !== 'ARCHIVED' && (
-                    <button
-                      type="button"
-                      onClick={() => setArchiveTarget(t)}
-                      className="text-[#C2401F] hover:underline"
-                    >
-                      Archive
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    title="Delete template"
+                    aria-label={`Delete ${t.template_name}`}
+                    onClick={() => setDeleteTarget(t)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
                 </div>
               ),
             },
@@ -173,14 +182,14 @@ export function IssuerTemplatesPage() {
       </Modal>
 
       <ConfirmDialog
-        open={Boolean(archiveTarget)}
-        onClose={() => setArchiveTarget(null)}
-        onConfirm={handleArchive}
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
         loading={busy}
         danger
-        title="Archive Certificate Template"
-        message={`Archive "${archiveTarget?.template_name}"? Archived templates cannot be used for new issuances, while existing credentials remain unaffected.`}
-        confirmLabel="Archive Template"
+        title="Delete Certificate Template"
+        message={`Delete "${deleteTarget?.template_name || 'this template'}"? It will be removed and will no longer be displayed.`}
+        confirmLabel="Delete"
       />
     </div>
   );

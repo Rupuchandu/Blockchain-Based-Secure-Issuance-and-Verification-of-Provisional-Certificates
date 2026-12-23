@@ -4,8 +4,7 @@ const { ServiceUnavailableError, BadRequestError } = require('../../utils/errors
 const { canonicalStringify, sha256Hex } = require('../../utils/crypto');
 
 /**
- * Ephemeral Ed25519 keypair registry used ONLY when CREDENTIAL_INTEGRATION_MODE === 'development_mock'
- * and NODE_ENV !== 'production'. Never used in production.
+ * Ephemeral Ed25519 keypairs are restricted to explicit development mock modes and never used in production.
  */
 const devKeyStore = new Map();
 
@@ -13,8 +12,12 @@ function isMockModeAllowed() {
   return env.nodeEnv !== 'production' && env.credentialIntegrationMode === 'development_mock';
 }
 
+function isAuthMockModeAllowed() {
+  return env.nodeEnv !== 'production' && env.authIntegrationMode === 'development_mock';
+}
+
 function getOrCreateDevKeyPair(did) {
-  if (!isMockModeAllowed()) {
+  if (!isMockModeAllowed() && !isAuthMockModeAllowed()) {
     throw new ServiceUnavailableError('Development mock keypair is disabled outside development_mock mode.');
   }
   if (!devKeyStore.has(did)) {
@@ -36,19 +39,22 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
   }
 }
 
-async function callIdsApi(path, method = 'GET', body = null) {
+async function callIdsApi(path, method = 'GET', body = null, timeoutMs = 6000) {
   if (!env.idsApiBaseUrl) {
     throw new ServiceUnavailableError(
       'IDS_API_BASE_URL is not configured. Configure an active Hyperledger Indy / IDS agent endpoint.',
       'IDS_NOT_CONFIGURED'
     );
   }
+  if (!env.idsApiKey) {
+    throw new ServiceUnavailableError(
+      'IDS_API_KEY is not configured. Configure the e-IDStack Bearer token in the backend environment.',
+      'IDS_API_KEY_NOT_CONFIGURED'
+    );
+  }
   const url = `${env.idsApiBaseUrl.replace(/\/+$/, '')}${path}`;
-  const headers = {
-    'Content-Type': 'application/json',
-  };
+  const headers = { 'Content-Type': 'application/json' };
   if (env.idsApiKey) {
-    headers['X-API-Key'] = env.idsApiKey;
     headers.Authorization = `Bearer ${env.idsApiKey}`;
   }
 
@@ -61,7 +67,7 @@ async function callIdsApi(path, method = 'GET', body = null) {
         headers,
         body: body ? JSON.stringify(body) : undefined,
       },
-      6000
+      timeoutMs
     );
   } catch (err) {
     throw new ServiceUnavailableError(
@@ -80,12 +86,59 @@ async function callIdsApi(path, method = 'GET', body = null) {
 
   if (!res.ok) {
     if (res.status >= 500 || res.status === 503) {
-      throw new ServiceUnavailableError(json.message || 'IDS service returned an upstream error.', 'IDS_UPSTREAM_ERROR');
+      throw new ServiceUnavailableError(
+        json.message || json.error || 'IDS service returned an upstream error.',
+        'IDS_UPSTREAM_ERROR'
+      );
     }
-    throw new BadRequestError(json.message || `IDS API rejected request (${res.status}).`, [], 'IDS_REQUEST_REJECTED');
+    throw new BadRequestError(
+      json.message || json.error || `IDS API rejected request (${res.status}).`,
+      [],
+      'IDS_REQUEST_REJECTED'
+    );
   }
 
-  return json;
+  return json && Object.prototype.hasOwnProperty.call(json, 'data') ? json.data : json;
+}
+
+const PROVISIONAL_SCHEMA_ATTRIBUTES = [
+  { attributeName: 'credentialIdentifier', schemaDataType: 'string', displayName: 'Certificate ID' },
+  { attributeName: 'issuerDid', schemaDataType: 'string', displayName: 'Issuer DID' },
+  { attributeName: 'holderDid', schemaDataType: 'string', displayName: 'Holder DID' },
+  { attributeName: 'institutionName', schemaDataType: 'string', displayName: 'Institution Name' },
+  { attributeName: 'studentName', schemaDataType: 'string', displayName: 'Student Name' },
+  { attributeName: 'fatherName', schemaDataType: 'string', displayName: 'Father Name' },
+  { attributeName: 'motherName', schemaDataType: 'string', displayName: 'Mother Name' },
+  { attributeName: 'rollNumber', schemaDataType: 'string', displayName: 'Roll Number' },
+  { attributeName: 'hallTicketNumber', schemaDataType: 'string', displayName: 'Hall Ticket Number' },
+  { attributeName: 'aadhaarLastFour', schemaDataType: 'string', displayName: 'Aadhaar Last 4 Digits' },
+  { attributeName: 'registrationNumber', schemaDataType: 'string', displayName: 'Registration Number' },
+  { attributeName: 'degree', schemaDataType: 'string', displayName: 'Degree' },
+  { attributeName: 'branch', schemaDataType: 'string', displayName: 'Branch' },
+  { attributeName: 'academicYear', schemaDataType: 'string', displayName: 'Academic Year' },
+  { attributeName: 'graduationYear', schemaDataType: 'string', displayName: 'Graduation Year' },
+  { attributeName: 'cgpa', schemaDataType: 'string', displayName: 'CGPA' },
+  { attributeName: 'examMonthYear', schemaDataType: 'string', displayName: 'Exam Month and Year' },
+  { attributeName: 'classification', schemaDataType: 'string', displayName: 'Classification' },
+  { attributeName: 'issuedAt', schemaDataType: 'string', displayName: 'Issued Date' },
+  { attributeName: 'expiresAt', schemaDataType: 'string', displayName: 'Expiry Date' },
+  { attributeName: 'remarks', schemaDataType: 'string', displayName: 'Remarks' },
+  { attributeName: 'issuerName', schemaDataType: 'string', displayName: 'Issuer Name' },
+  { attributeName: 'issuerDesignation', schemaDataType: 'string', displayName: 'Issuer Designation' },
+];
+
+const PROVISIONAL_SCHEMA_ATTR_NAMES = PROVISIONAL_SCHEMA_ATTRIBUTES.map((a) => a.attributeName);
+
+function normalizeSchemaAttributes(attributes) {
+  return attributes.map((attr) =>
+    typeof attr === 'string'
+      ? { attributeName: attr, schemaDataType: 'string', displayName: attr }
+      : {
+          attributeName: attr.attributeName,
+          schemaDataType: attr.schemaDataType || 'string',
+          displayName: attr.displayName || attr.attributeName,
+        }
+  );
 }
 
 class IdsBlockchainService {
@@ -104,7 +157,7 @@ class IdsBlockchainService {
       integrationMode: 'real',
       simulated: false,
       networkName: env.bcovrinNetwork === 'testnet' ? 'BCovrin Test Network' : env.bcovrinNetwork,
-      revocationSupported: Boolean(env.idsApiBaseUrl),
+      revocationSupported: false,
       supportsDidRegistration: Boolean(env.idsApiBaseUrl),
     };
   }
@@ -148,7 +201,7 @@ class IdsBlockchainService {
       idsError = 'IDS_API_BASE_URL or IDS_ISSUER_DID is not configured.';
     } else {
       try {
-        await callIdsApi('/health', 'GET');
+        await callIdsApi('/whoami', 'GET');
         idsAvailable = true;
       } catch (err) {
         idsError = err.message;
@@ -165,13 +218,17 @@ class IdsBlockchainService {
       statusLabel: bcovrinReachable && idsAvailable ? 'Connected' : 'Unavailable',
       ledgerUrl: env.bcovrinLedgerUrl,
       idsConfigured: Boolean(env.idsApiBaseUrl && env.idsIssuerDid),
-      revocationSupported: idsAvailable,
+      revocationSupported: false,
       lastCheckedAt: checkedAt,
       diagnostics: {
         bcovrinError,
         idsError,
       },
     };
+  }
+
+  async getApiIdentity() {
+    return callIdsApi('/whoami', 'GET');
   }
 
   async resolveDid(did) {
@@ -201,7 +258,7 @@ class IdsBlockchainService {
   }
 
   async createAuthProofRequest({ challenge, requestReference, intendedRole, expiresAt }) {
-    if (isMockModeAllowed()) {
+    if (isAuthMockModeAllowed()) {
       return {
         requestReference,
         challenge,
@@ -234,7 +291,7 @@ class IdsBlockchainService {
    * so the full passwordless verification flow can be exercised without a physical mobile wallet.
    */
   signDevAuthPresentation({ did, role, email, challenge, requestReference, audience }) {
-    if (!isMockModeAllowed()) {
+    if (!isAuthMockModeAllowed()) {
       throw new ServiceUnavailableError('Simulated wallet signing is not available in production.');
     }
     const { privateKey, publicKey } = getOrCreateDevKeyPair(did);
@@ -276,7 +333,7 @@ class IdsBlockchainService {
       return { valid: false, reason: 'Missing credential presentation payload.' };
     }
 
-    if (isMockModeAllowed()) {
+    if (isAuthMockModeAllowed()) {
       const {
         holderDid,
         issuerDid,
@@ -404,29 +461,104 @@ class IdsBlockchainService {
       };
     }
 
-    const result = await callIdsApi('/credentials/issue', 'POST', {
+    if (!env.idsSchemaId || !env.idsCredentialDefinitionId) {
+      throw new ServiceUnavailableError(
+        'Configure IDS_SCHEMA_ID and IDS_CREDENTIAL_DEFINITION_ID using the IDs created with the API Guide before issuing credentials.',
+        'IDS_CREDENTIAL_PROFILE_NOT_CONFIGURED'
+      );
+    }
+
+    const sourceValues = {
+      ...claims,
       credentialIdentifier,
       issuerDid: issuerDid || env.idsIssuerDid,
       holderDid,
-      walletReference: env.idsWalletReference,
-      schemaName,
-      schemaVersion,
-      claims,
-      expiresAt,
-    });
+      expiresAt: expiresAt ? new Date(expiresAt).toISOString() : '',
+    };
+    const attributes = Object.fromEntries(
+      PROVISIONAL_SCHEMA_ATTR_NAMES.map((key) => {
+        const value = sourceValues[key];
+        return [key, value === undefined || value === null ? '' : String(value)];
+      })
+    );
+    const result = await callIdsApi(
+      '/issuance/oob-offer',
+      'POST',
+      {
+        credentialDefinitionId: env.idsCredentialDefinitionId,
+        schemaId: env.idsSchemaId,
+        attributes,
+        comment: `Provisional academic certificate ${credentialIdentifier}`,
+        category: 'education',
+      },
+      60000
+    );
+    const credentialExchange = result.credentialExchange || {};
+    const credentialExchangeId = credentialExchange.id || result.credentialExchangeId || '';
+    const offerShortUrl = result.shortUrl || '';
+    if (!credentialExchangeId || !offerShortUrl) {
+      throw new ServiceUnavailableError(
+        'e-IDStack did not return a credential exchange ID and wallet offer URL.',
+        'IDS_INVALID_OFFER_RESPONSE'
+      );
+    }
 
     return {
       simulated: false,
-      issuerDid: result.issuerDid || issuerDid || env.idsIssuerDid,
-      schemaReference: result.schemaReference,
-      credentialDefinitionReference: result.credentialDefinitionReference,
-      credentialReference: result.credentialReference,
-      ledgerReference: result.ledgerReference,
+      issuerDid: issuerDid || env.idsIssuerDid,
+      schemaReference: result.schemaId || env.idsSchemaId,
+      credentialDefinitionReference: result.credentialDefinitionId || env.idsCredentialDefinitionId,
+      credentialReference: offerShortUrl,
+      ledgerReference: result.outOfBandId || credentialExchangeId || offerShortUrl,
+      credentialExchangeId,
+      offerShortUrl,
       networkName: env.bcovrinNetwork === 'testnet' ? 'BCovrin Test Network' : env.bcovrinNetwork,
-      operationStatus: 'CONFIRMED',
-      digitalProof: result.proof,
-      delivered: Boolean(result.delivered),
+      operationStatus: 'PENDING',
+      digitalProof: null,
+      delivered: false,
     };
+  }
+
+  async getCredentialOfferStatus(credentialExchangeId) {
+    const result = await callIdsApi(
+      `/issuance/offerStatus?credentialExchangeId=${encodeURIComponent(credentialExchangeId)}`,
+      'GET'
+    );
+    return result;
+  }
+
+  async createCredentialSchema({ name, version, attributes }) {
+    return callIdsApi(
+      '/issuance/schema',
+      'POST',
+      { name, version, attributes: normalizeSchemaAttributes(attributes) },
+      60000
+    );
+  }
+
+  async createCredentialDefinition({ schemaId, tag = 'default' }) {
+    return callIdsApi(
+      '/issuance/credential-definition',
+      'POST',
+      { schemaId, tag, supportRevocation: false },
+      60000
+    );
+  }
+
+  async createVerificationProofRequest({ credentialDefinitionId, attributes, comment }) {
+    const result = await callIdsApi('/verification/createproofRequest', 'POST', {
+      credDefId: credentialDefinitionId,
+      attributes,
+      comment,
+    });
+    return result;
+  }
+
+  async getVerificationProofStatus(proofRecordId) {
+    return callIdsApi(
+      `/verification/proofStatus?proofRecordId=${encodeURIComponent(proofRecordId)}`,
+      'GET'
+    );
   }
 
   async verifyIssuedCredential({ credential, presentedProof = null }) {
@@ -490,26 +622,10 @@ class IdsBlockchainService {
       };
     }
 
-    const result = await callIdsApi('/credentials/verify', 'POST', {
-      credentialIdentifier: credential.credential_identifier,
-      credentialReference: credential.credential_reference,
-      issuerDid: credential.issuer_did,
-      schemaReference: credential.schema_reference,
-      credentialDefinitionReference: credential.credential_definition_reference,
-      presentedProof,
-    });
-
-    return {
-      infrastructureAvailable: true,
-      simulated: false,
-      signatureValid: Boolean(result.signatureValid),
-      issuerTrusted: Boolean(result.issuerTrusted),
-      revocationChecked: Boolean(result.revocationSupported),
-      revocationStatus: result.revocationSupported
-        ? (result.revoked ? 'REVOKED' : 'ACTIVE')
-        : 'UNSUPPORTED',
-      ledgerReference: result.ledgerReference || credential.credential_reference,
-    };
+    throw new ServiceUnavailableError(
+      'Real e-IDStack verification requires an interactive wallet proof request. Use the proof-request verification flow.',
+      'IDS_INTERACTIVE_PROOF_REQUIRED'
+    );
   }
 
   async revokeIssuedCredential(credential) {
@@ -523,29 +639,19 @@ class IdsBlockchainService {
       };
     }
 
-    const result = await callIdsApi('/credentials/revoke', 'POST', {
-      credentialIdentifier: credential.credential_identifier,
-      credentialReference: credential.credential_reference,
-      issuerDid: credential.issuer_did,
-      walletReference: env.idsWalletReference,
-    });
-
-    if (!result.revocationSupported) {
-      throw new BadRequestError(
-        'Credential revocation is not supported by the configured IDS credential definition.',
-        [],
-        'REVOCATION_UNSUPPORTED'
-      );
-    }
-
     return {
       revoked: true,
       simulated: false,
+      revocationSupported: false,
       networkName: env.bcovrinNetwork === 'testnet' ? 'BCovrin Test Network' : env.bcovrinNetwork,
-      ledgerReference: result.ledgerReference,
+      ledgerReference: `local-revoke:${credential.credential_identifier}`,
       operationStatus: 'CONFIRMED',
     };
   }
 }
 
-module.exports = new IdsBlockchainService();
+const idsServiceInstance = new IdsBlockchainService();
+idsServiceInstance.PROVISIONAL_SCHEMA_ATTRIBUTES = PROVISIONAL_SCHEMA_ATTRIBUTES;
+idsServiceInstance.PROVISIONAL_SCHEMA_ATTR_NAMES = PROVISIONAL_SCHEMA_ATTR_NAMES;
+
+module.exports = idsServiceInstance;

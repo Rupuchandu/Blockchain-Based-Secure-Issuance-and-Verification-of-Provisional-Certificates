@@ -3,7 +3,9 @@ import { api } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
+import { ConfirmDialog } from '../../components/common/Modal';
 import { PageHeader, SectionCard } from '../../components/common/DashboardPrimitives';
+import { IconTrash } from '../../components/common/Icons';
 
 export function AdminNetworkPage() {
   const [status, setStatus] = useState(null);
@@ -11,6 +13,9 @@ export function AdminNetworkPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const load = async (targetPage = page) => {
     setLoading(true);
@@ -32,6 +37,28 @@ export function AdminNetworkPage() {
     load(page);
   }, [page]);
 
+  const handleDeleteRecord = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/blockchain/records/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      setRecords((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess('Ledger record deleted.');
+      setDeleteTarget(null);
+      await load(page);
+    } catch (err) {
+      setError(err.message || 'Unable to delete ledger record.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
@@ -45,6 +72,7 @@ export function AdminNetworkPage() {
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       {status && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-[18px]">
@@ -107,9 +135,35 @@ export function AdminNetworkPage() {
               label: 'Timestamp (UTC)',
               render: (r) => new Date(r.created_at).toLocaleString(),
             },
+            {
+              key: 'actions',
+              label: 'Actions',
+              render: (r) => (
+                <button
+                  type="button"
+                  title="Delete record"
+                  aria-label={`Delete ledger record ${r.ledger_reference}`}
+                  onClick={() => setDeleteTarget(r)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
+            },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteRecord}
+        loading={busy}
+        danger
+        title="Delete Ledger Record"
+        message={`Delete this ledger operation record (${deleteTarget?.operation_type || ''})? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

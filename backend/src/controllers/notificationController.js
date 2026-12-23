@@ -30,8 +30,19 @@ async function markAllRead(req, res, next) {
   }
 }
 
+async function archiveNotification(req, res, next) {
+  try {
+    const item = await notificationRepo.archiveNotification(req.params.id, req.user.id);
+    if (!item) throw new NotFoundError('Notification not found.');
+    return sendSuccess(res, 200, 'Notification deleted successfully.', { notification: item });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   listNotifications,
   markRead,
   markAllRead,
+  archiveNotification,
 };

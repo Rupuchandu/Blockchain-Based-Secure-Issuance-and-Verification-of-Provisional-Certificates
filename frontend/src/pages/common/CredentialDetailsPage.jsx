@@ -51,6 +51,12 @@ export function CredentialDetailsPage() {
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
 
+      {credential?.credential_status === 'REVOKED' && (
+        <div className="rounded-[16px] bg-[#FFE6DF] border border-[#FF6B4A]/40 px-4 py-3 text-sm font-semibold text-[#C2401F]">
+          This provisional certificate has been revoked by the issuing authority or administrator and is no longer valid.
+        </div>
+      )}
+
       {loading ? (
         <div className="card-surface p-8 text-sm text-[#5F7A78]">Loading credential details...</div>
       ) : (

@@ -1,34 +1,75 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CountUpNumber } from './DashboardPrimitives';
 
-export function AlertBanner({ type = 'info', message, onDismiss = null }) {
-  if (!message) return null;
+function getToastContainer() {
+  if (typeof document === 'undefined') return null;
+  let container = document.getElementById('procertify-toast-root');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'procertify-toast-root';
+    container.className =
+      'fixed top-5 right-5 z-[100] flex flex-col gap-2.5 w-[calc(100%-2.5rem)] max-w-md pointer-events-none';
+    document.body.appendChild(container);
+  }
+  return container;
+}
+
+export function AlertBanner({ type = 'info', message, onDismiss = null, duration = null }) {
+  const [visible, setVisible] = useState(Boolean(message));
+
+  useEffect(() => {
+    if (!message) {
+      setVisible(false);
+      return undefined;
+    }
+    setVisible(true);
+    const timeoutMs = duration ?? (type === 'error' ? 5500 : 4000);
+    if (timeoutMs <= 0) return undefined;
+
+    const timer = window.setTimeout(() => {
+      setVisible(false);
+      if (onDismiss) onDismiss();
+    }, timeoutMs);
+
+    return () => window.clearTimeout(timer);
+  }, [message, type, duration, onDismiss]);
+
+  if (!message || !visible) return null;
+
   const styles = {
     success: 'bg-[#DCF5EE] border-[#7FD8C4] text-[#0B7A60]',
-    error: 'bg-[#FFE6DF] border-[#FF6B4A]/40 text-[#C2401F]',
-    warning: 'bg-[#FFE6DF] border-[#FF6B4A]/40 text-[#C2401F]',
+    error: 'bg-[#FFE6DF] border-[#FF6B4A]/50 text-[#C2401F]',
+    warning: 'bg-[#FFE6DF] border-[#FF6B4A]/50 text-[#C2401F]',
     info: 'bg-[#FFFFFF] border-[#7FD8C4] text-[#0D3B3D]',
   };
-  return (
+
+  const handleClose = () => {
+    setVisible(false);
+    if (onDismiss) onDismiss();
+  };
+
+  const toast = (
     <div
       role={type === 'error' ? 'alert' : 'status'}
-      className={`animate-toast flex items-center justify-between px-4 py-3.5 rounded-[16px] border text-sm font-medium shadow-card ${
+      className={`pointer-events-auto animate-toast flex items-center justify-between px-4 py-3.5 rounded-[16px] border text-sm font-medium shadow-lg ${
         styles[type] || styles.info
       }`}
     >
-      <span>{message}</span>
-      {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss notification"
-          className="ml-4 opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded-lg"
-        >
-          ✕
-        </button>
-      )}
+      <span className="min-w-0 break-words">{message}</span>
+      <button
+        type="button"
+        onClick={handleClose}
+        aria-label="Dismiss notification"
+        className="ml-4 shrink-0 opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded-lg"
+      >
+        ✕
+      </button>
     </div>
   );
+
+  const container = getToastContainer();
+  return container ? createPortal(toast, container) : toast;
 }
 
 export function StatCard({ title, value, subtitle, icon, accent = 'teal', index = 0 }) {

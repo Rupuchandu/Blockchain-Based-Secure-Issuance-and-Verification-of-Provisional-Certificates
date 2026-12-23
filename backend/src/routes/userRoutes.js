@@ -3,6 +3,7 @@ const { ROLES, PERMISSIONS } = require('../config/permissions');
 const { authenticateSession, requireRole, requirePermission, validateRequest } = require('../middleware/authMiddleware');
 const {
   createUserSchema,
+  bulkUsersSchema,
   updateUserSchema,
   updateUserRoleSchema,
   updateUserStatusSchema,
@@ -25,6 +26,18 @@ router.patch(
 );
 
 router.get('/', requirePermission(PERMISSIONS.USERS_MANAGE), userController.listUsers);
+router.post(
+  '/bulk/validate',
+  requirePermission(PERMISSIONS.USERS_MANAGE),
+  validateRequest(bulkUsersSchema),
+  userController.validateBulkUsers
+);
+router.post(
+  '/bulk',
+  requirePermission(PERMISSIONS.USERS_MANAGE),
+  validateRequest(bulkUsersSchema),
+  userController.createBulkUsers
+);
 router.post('/', requirePermission(PERMISSIONS.USERS_MANAGE), validateRequest(createUserSchema), userController.createUser);
 router.get('/:id', requirePermission(PERMISSIONS.USERS_MANAGE), userController.getUser);
 router.patch('/:id', requirePermission(PERMISSIONS.USERS_MANAGE), validateRequest(updateUserSchema), userController.updateUser);
@@ -40,5 +53,6 @@ router.patch(
   validateRequest(updateUserStatusSchema),
   userController.updateUserStatus
 );
+router.delete('/:id', requirePermission(PERMISSIONS.USERS_MANAGE), userController.archiveUser);
 
 module.exports = router;

@@ -7,7 +7,8 @@ import { AlertBanner } from '../../components/common/Toast';
 import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
-import { IconDownload } from '../../components/common/Icons';
+import { IconDownload, IconTrash } from '../../components/common/Icons';
+import QRCode from 'qrcode';
 
 export function IssuerCredentialsPage({ mode = 'all' }) {
   const [searchParams] = useSearchParams();
@@ -19,8 +20,11 @@ export function IssuerCredentialsPage({ mode = 'all' }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [selected, setSelected] = useState(null);
+  const [offerTarget, setOfferTarget] = useState(null);
+  const [offerQr, setOfferQr] = useState('');
   const [revokeTarget, setRevokeTarget] = useState(null);
   const [revokeReason, setRevokeReason] = useState('Administrative correction');
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -42,6 +46,49 @@ export function IssuerCredentialsPage({ mode = 'all' }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    let active = true;
+    let timer;
+    if (!offerTarget?.id || offerTarget.delivery_status !== 'PENDING') return undefined;
+
+    const pollOffer = async () => {
+      try {
+        const res = await api.get(`/credentials/${offerTarget.id}/offer-status`);
+        if (!active) return;
+        setOfferTarget(res.data.credential);
+        setData((current) => ({
+          ...current,
+          items: current.items.map((item) =>
+            item.id === res.data.credential.id ? res.data.credential : item
+          ),
+        }));
+        if (res.data.credential.delivery_status === 'PENDING') {
+          timer = setTimeout(pollOffer, 3000);
+        }
+      } catch (err) {
+        if (active) setError(err.message || 'Unable to retrieve wallet offer status.');
+      }
+    };
+
+    timer = setTimeout(pollOffer, 1800);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [offerTarget?.id, offerTarget?.delivery_status]);
+
+  const openWalletOffer = async (credential) => {
+    setOfferTarget(credential);
+    setOfferQr('');
+    if (credential.ids_offer_short_url) {
+      try {
+        setOfferQr(await QRCode.toDataURL(credential.ids_offer_short_url, { width: 240, margin: 1 }));
+      } catch (err) {
+        setError(`Could not generate the wallet offer QR: ${err.message}`);
+      }
+    }
+  };
 
   const handleRetryDelivery = async (cred) => {
     setBusy(true);
@@ -68,6 +115,29 @@ export function IssuerCredentialsPage({ mode = 'all' }) {
       load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/credentials/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const identifier = deleteTarget.credential_identifier;
+      setData((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess(`Certificate ${identifier} was deleted.`);
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      setError(err.message || 'Unable to delete certificate.');
     } finally {
       setBusy(false);
     }
@@ -174,21 +244,30 @@ export function IssuerCredentialsPage({ mode = 'all' }) {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => handleRetryDelivery(c)}
+                      onClick={() => (c.ids_offer_short_url ? openWalletOffer(c) : handleRetryDelivery(c))}
                       className="text-[#C2401F] hover:underline"
                     >
-                      Retry Delivery
+                      {c.ids_offer_short_url ? 'View Wallet Offer' : 'Retry Delivery'}
                     </button>
                   )}
                   {c.credential_status !== 'REVOKED' && (
                     <button
                       type="button"
                       onClick={() => setRevokeTarget(c)}
-                      className="text-[#C2401F] hover:underline"
+                      className="text-[#9A6B00] hover:underline"
                     >
                       Revoke
                     </button>
                   )}
+                  <button
+                    type="button"
+                    title="Delete certificate"
+                    aria-label={`Delete ${c.credential_identifier}`}
+                    onClick={() => setDeleteTarget(c)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
                 </div>
               ),
             },
@@ -221,6 +300,49 @@ export function IssuerCredentialsPage({ mode = 'all' }) {
           </div>
         )}
       </Modal>
+
+      <Modal
+        open={Boolean(offerTarget)}
+        onClose={() => setOfferTarget(null)}
+        title={`Wallet Offer ${offerTarget?.credential_identifier || ''}`}
+        maxWidth="max-w-xl"
+      >
+        {offerTarget && (
+          <div className="flex flex-col items-center gap-4 text-center">
+            {offerQr && (
+              <img src={offerQr} alt="e-IDStack credential offer QR code" className="h-60 w-60 rounded-xl border border-[#D6E5E0] p-2" />
+            )}
+            <div className="space-y-1">
+              <p className="font-semibold text-[#0D2B2C]">
+                Scan this offer with the Holder's e-IDStack wallet and approve the credential.
+              </p>
+              <p className="text-sm text-[#5F7A78]">
+                Delivery status: <strong>{offerTarget.delivery_status}</strong>
+                {offerTarget.ids_offer_status ? ` (${offerTarget.ids_offer_status})` : ''}
+              </p>
+            </div>
+            <a
+              href={offerTarget.ids_offer_short_url}
+              target="_blank"
+              rel="noreferrer"
+              className="text-sm font-bold text-[#0D3B3D] hover:underline"
+            >
+              Open wallet offer
+            </a>
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={busy}
+        danger
+        title="Delete Certificate"
+        message={`Delete ${deleteTarget?.credential_identifier || 'this certificate'}? It will be removed and will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}

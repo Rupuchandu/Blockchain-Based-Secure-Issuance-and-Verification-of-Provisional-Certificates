@@ -1,18 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import { AlertBanner, StatCard } from '../../components/common/Toast';
 import { DashboardHeroBanner } from '../../components/common/DashboardPrimitives';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
-import { IconAlert, IconDocumentCheck, IconLink, IconQr, IconShield } from '../../components/common/Icons';
+import { ConfirmDialog } from '../../components/common/Modal';
+import { IconAlert, IconDocumentCheck, IconLink, IconQr, IconShield, IconTrash } from '../../components/common/Icons';
 
 export function VerifierDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true);
     api
       .get('/dashboard/verifier')
       .then((res) => setData(res.data))
@@ -20,11 +25,37 @@ export function VerifierDashboard() {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/verification/history/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      setData((prev) => prev ? {
+        ...prev,
+        recentVerifications: (prev.recentVerifications || []).filter((item) => item.id !== deletedId),
+      } : prev);
+      setSuccess('Verification history entry deleted.');
+      setDeleteTarget(null);
+      load();
+    } catch (err) {
+      setError(err.message || 'Unable to delete verification entry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const stats = data?.stats || {};
 
   return (
     <div className="space-y-[18px]">
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <DashboardHeroBanner
         badge="Cryptographic Verification Portal • BCovrin"
@@ -139,9 +170,35 @@ export function VerifierDashboard() {
               label: 'Verified At',
               render: (r) => new Date(r.verified_at).toLocaleString(),
             },
+            {
+              key: 'actions',
+              label: 'Actions',
+              render: (r) => (
+                <button
+                  type="button"
+                  title="Delete entry"
+                  aria-label={`Delete verification ${r.credential_identifier || r.id}`}
+                  onClick={() => setDeleteTarget(r)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
+            },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={busy}
+        danger
+        title="Delete Verification Entry"
+        message={`Delete this verification record for ${deleteTarget?.credential_identifier || 'UNRESOLVED'}? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

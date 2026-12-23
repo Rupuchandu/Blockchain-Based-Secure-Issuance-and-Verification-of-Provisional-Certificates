@@ -1,29 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import QRCode from 'qrcode';
 import { api } from '../../services/api';
 import { ROLE_HOME_ROUTES, useAuth } from '../../context/AuthContext';
 import { AlertBanner } from '../../components/common/Toast';
-import { IconCheck, IconKey, IconShield } from '../../components/common/Icons';
+import { IconCheck, IconEye, IconEyeOff, IconKey, IconShield } from '../../components/common/Icons';
 
 const ROLE_OPTIONS = [
   { value: 'ADMIN', label: 'Admin', desc: 'Institution admin' },
   { value: 'ISSUER', label: 'Issuer', desc: 'Exam cell issuer' },
-  { value: 'HOLDER', label: 'Holder', desc: 'Student wallet' },
+  { value: 'HOLDER', label: 'Holder', desc: 'Student portal' },
   { value: 'VERIFIER', label: 'Verifier', desc: 'Credential verifier' },
 ];
 
-const DEV_ACCOUNTS = {
-  ADMIN: { email: 'admin@nit.edu', label: 'Dr. Rajesh Kumar (Dev Admin)' },
-  ISSUER: { email: 'issuer@nit.edu', label: 'Prof. Anita Sharma (Dev Issuer)' },
-  HOLDER: { email: 'aarav.patel@nit.edu', label: 'Aarav Patel (Dev Student)' },
-  VERIFIER: { email: 'verifier@techcorp.example', label: 'Priya Nair (Dev Verifier)' },
-};
-
 const SECURITY_FEATURES = [
   {
-    title: 'Zero-Password Cryptographic Login',
-    detail: 'Single-use 5-minute random challenges signed by your enrolled Decentralized Identifier.',
+    title: 'Email & Password Portal Access',
+    detail: 'Secure salted scrypt password authentication with HttpOnly session cookies for every role.',
   },
   {
     title: 'BCovrin & Hyperledger Indy Trust',
@@ -35,117 +27,50 @@ const SECURITY_FEATURES = [
   },
 ];
 
+function getSafeRedirect(role, nextUrl) {
+  const fallback = ROLE_HOME_ROUTES[role] || '/';
+  if (!nextUrl || !nextUrl.startsWith('/')) return fallback;
+  const rolePrefix = `/${String(role || '').toLowerCase()}`;
+  return nextUrl.startsWith(rolePrefix) ? nextUrl : fallback;
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { establishSession, isAuthenticated, user, integrationMode } = useAuth();
+  const { establishSession, isAuthenticated, user } = useAuth();
 
-  const [intendedRole, setIntendedRole] = useState(searchParams.get('role')?.toUpperCase() || 'ADMIN');
-  const [step, setStep] = useState('select'); // select | challenge | verifying
-  const [challengeData, setChallengeData] = useState(null);
-  const [qrUrl, setQrUrl] = useState('');
-  const [presentationJson, setPresentationJson] = useState('');
-  const [devEmail, setDevEmail] = useState(DEV_ACCOUNTS.ADMIN.email);
+  const initialRole = searchParams.get('role')?.toUpperCase();
+  const [intendedRole, setIntendedRole] = useState(
+    ROLE_OPTIONS.some((r) => r.value === initialRole) ? initialRole : 'ADMIN'
+  );
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   const nextUrl = searchParams.get('next');
-  const getSafeRedirect = (role) => {
-    const fallback = ROLE_HOME_ROUTES[role] || '/';
-    if (!nextUrl || !nextUrl.startsWith('/')) return fallback;
-    const rolePrefix = `/${String(role || '').toLowerCase()}`;
-    return nextUrl.startsWith(rolePrefix) ? nextUrl : fallback;
-  };
 
   useEffect(() => {
     if (isAuthenticated && user) {
-      navigate(getSafeRedirect(user.role), { replace: true });
+      navigate(getSafeRedirect(user.role, nextUrl), { replace: true });
     }
   }, [isAuthenticated, user, navigate, nextUrl]);
 
-  useEffect(() => {
-    setDevEmail(DEV_ACCOUNTS[intendedRole]?.email || '');
-  }, [intendedRole]);
-
-  const handleRequestChallenge = async () => {
-    setError('');
-    setSuccess('');
-    setLoading(true);
-    try {
-      const res = await api.post('/auth/challenge', { intendedRole });
-      setChallengeData(res.data);
-      const qr = await QRCode.toDataURL(
-        JSON.stringify({
-          type: 'PROCERTIFY_AUTH_CHALLENGE',
-          requestReference: res.data.requestReference,
-          challenge: res.data.challenge,
-          intendedRole,
-          expiresAt: res.data.expiresAt,
-        }),
-        { width: 200, margin: 1 }
-      );
-      setQrUrl(qr);
-      setPresentationJson('');
-      setStep('challenge');
-    } catch (err) {
-      setError(err.message || 'Unable to generate authentication challenge.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDevWalletSign = async () => {
-    if (!challengeData) return;
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     setError('');
     setLoading(true);
     try {
-      const res = await api.post('/auth/dev-wallet-sign', {
-        email: devEmail,
+      const res = await api.post('/auth/login', {
+        email: email.trim(),
+        password,
         intendedRole,
-        challenge: challengeData.challenge,
-        requestReference: challengeData.requestReference,
-      });
-      setPresentationJson(JSON.stringify(res.data.presentation, null, 2));
-      setSuccess(
-        'Development wallet signed the challenge with Ed25519. Click "Verify Presentation & Sign In" to complete login.'
-      );
-    } catch (err) {
-      setError(err.message || 'Failed to sign presentation in dev wallet helper.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyProof = async (e) => {
-    e.preventDefault();
-    if (!challengeData) return;
-    setError('');
-    setSuccess('');
-
-    let parsedPresentation;
-    try {
-      parsedPresentation = JSON.parse(presentationJson);
-    } catch {
-      setError('Presentation payload must be valid JSON.');
-      return;
-    }
-
-    setLoading(true);
-    setStep('verifying');
-    try {
-      const res = await api.post('/auth/verify-proof', {
-        challenge: challengeData.challenge,
-        requestReference: challengeData.requestReference,
-        intendedRole,
-        presentation: parsedPresentation,
       });
       establishSession(res.data);
-      setSuccess('Authentication verified. Redirecting...');
-      navigate(getSafeRedirect(res.data.user.role), { replace: true });
+      navigate(getSafeRedirect(res.data.user.role, nextUrl), { replace: true });
     } catch (err) {
-      setStep('challenge');
-      setError(err.message || 'Cryptographic proof verification failed.');
+      setError(err.message || 'Invalid email or password.');
     } finally {
       setLoading(false);
     }
@@ -155,7 +80,6 @@ export function LoginPage() {
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 animate-login-fade">
       {/* Left Panel: Deep Teal Branding & Floating Shapes */}
       <div className="relative overflow-hidden bg-[#0D3B3D] text-white p-8 sm:p-12 lg:p-14 flex flex-col justify-between">
-        {/* Floating Mint & Coral decorative circular shapes (14s) */}
         <div
           className="pointer-events-none absolute -top-20 -right-16 w-72 h-72 rounded-full bg-[#7FD8C4]/15 animate-float-slow"
           aria-hidden="true"
@@ -196,14 +120,14 @@ export function LoginPage() {
           <div className="space-y-4">
             <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#145457] text-[#7FD8C4] text-xs font-semibold">
               <span className="w-2 h-2 rounded-full bg-[#FF6B4A]" />
-              Passwordless Decentralized Identity
+              Secure Role-Based Authentication
             </span>
             <h2 className="font-display text-[30px] sm:text-[32px] font-bold leading-[1.2] tracking-[-0.02em] text-white">
-              Cryptographic Credential Authentication
+              Provisional Certificate Portal
             </h2>
             <p className="text-[#CFE9E2] text-[15px] leading-relaxed">
-              ProCertify never uses passwords. Every session begins with a single-use challenge verified against your
-              enrolled Decentralized Identifier and Verifiable Credential proof.
+              Sign in with your enrolled email address and password to access your Admin, Issuer, Holder,
+              or Verifier workspace.
             </p>
           </div>
 
@@ -227,7 +151,7 @@ export function LoginPage() {
         </div>
 
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 text-xs text-[#7FA9A3] border-t border-[#145457] pt-5">
-          <span>Replay-Protected 5-Minute Challenges</span>
+          <span>Protected Sessions & CSRF Validation</span>
           <span>BCovrin Test Network • Hyperledger Indy</span>
         </div>
       </div>
@@ -240,180 +164,93 @@ export function LoginPage() {
               Welcome Back
             </h1>
             <p className="text-[15px] text-[#5F7A78] mt-1.5">
-              Select your portal role and present a cryptographic identity proof.
+              Select your portal role and sign in with your email and password.
             </p>
           </div>
 
           {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
-          {success && <AlertBanner type="success" message={success} />}
 
-          {/* Progress indicator */}
-          <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold">
-            <span
-              className={`px-2.5 py-1 rounded-full transition ${
-                step === 'select' ? 'bg-[#0D3B3D] text-white' : 'bg-[#DCF5EE] text-[#0B7A60]'
-              }`}
-            >
-              1. Role
-            </span>
-            <span className="text-[#5F7A78]">→</span>
-            <span
-              className={`px-2.5 py-1 rounded-full transition ${
-                step === 'challenge'
-                  ? 'bg-[#0D3B3D] text-white'
-                  : step === 'verifying'
-                  ? 'bg-[#DCF5EE] text-[#0B7A60]'
-                  : 'bg-white border border-[#D6E5E0] text-[#5F7A78]'
-              }`}
-            >
-              2. Present Proof
-            </span>
-            <span className="text-[#5F7A78]">→</span>
-            <span
-              className={`px-2.5 py-1 rounded-full transition ${
-                step === 'verifying'
-                  ? 'bg-[#0D3B3D] text-white'
-                  : 'bg-white border border-[#D6E5E0] text-[#5F7A78]'
-              }`}
-            >
-              3. Session
-            </span>
-          </div>
-
-          {/* Role selection */}
-          <div>
-            <label className="block mb-2">Select Portal Role</label>
-            <div className="grid grid-cols-2 gap-2.5">
-              {ROLE_OPTIONS.map((role) => {
-                const selected = intendedRole === role.value;
-                return (
-                  <button
-                    key={role.value}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => {
-                      setIntendedRole(role.value);
-                      setStep('select');
-                      setChallengeData(null);
-                      setError('');
-                      setSuccess('');
-                    }}
-                    className={`p-3.5 rounded-[14px] border text-left transition-all duration-200 ${
-                      selected
-                        ? 'border-[#0D3B3D] bg-white shadow-card ring-2 ring-[#7FD8C4]'
-                        : 'border-[#D6E5E0] bg-white/75 hover:bg-white'
-                    }`}
-                  >
-                    <p className="font-display text-sm font-bold text-[#0D2B2C]">{role.label}</p>
-                    <p className="text-[11px] text-[#5F7A78] mt-0.5 line-clamp-1">{role.desc}</p>
-                  </button>
-                );
-              })}
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Role selection */}
+            <div>
+              <label className="block mb-2">Select Portal Role</label>
+              <div className="grid grid-cols-2 gap-2.5">
+                {ROLE_OPTIONS.map((role) => {
+                  const selected = intendedRole === role.value;
+                  return (
+                    <button
+                      key={role.value}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setIntendedRole(role.value);
+                        setError('');
+                      }}
+                      className={`p-3.5 rounded-[14px] border text-left transition-all duration-200 ${
+                        selected
+                          ? 'border-[#0D3B3D] bg-white shadow-card ring-2 ring-[#7FD8C4]'
+                          : 'border-[#D6E5E0] bg-white/75 hover:bg-white'
+                      }`}
+                    >
+                      <p className="font-display text-sm font-bold text-[#0D2B2C]">{role.label}</p>
+                      <p className="text-[11px] text-[#5F7A78] mt-0.5 line-clamp-1">{role.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          {step === 'select' && (
+            <div>
+              <label htmlFor="login-email" className="block mb-1.5">
+                Email Address
+              </label>
+              <input
+                id="login-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="you@institution.edu"
+                className="pc-input w-full px-3.5 py-2.5"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="login-password" className="block mb-1.5">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="Enter your password"
+                  className="pc-input w-full px-3.5 py-2.5 pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
+                >
+                  {showPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
             <button
-              type="button"
+              type="submit"
               disabled={loading}
-              onClick={handleRequestChallenge}
               className="pc-btn pc-btn-coral w-full py-3.5 px-5 flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <IconKey className="w-4 h-4" />
-              {loading ? 'Generating Challenge...' : 'Authenticate with Credential'}
+              {loading ? 'Signing In...' : `Sign In as ${intendedRole.charAt(0) + intendedRole.slice(1).toLowerCase()}`}
             </button>
-          )}
-
-          {(step === 'challenge' || step === 'verifying') && challengeData && (
-            <form
-              onSubmit={handleVerifyProof}
-              className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
-            >
-              <div className="flex items-center gap-3.5">
-                {qrUrl && (
-                  <img
-                    src={qrUrl}
-                    alt="Authentication proof request QR code"
-                    className="w-24 h-24 rounded-[12px] border border-[#D6E5E0] bg-white p-1 shrink-0"
-                  />
-                )}
-                <div className="text-xs space-y-1 min-w-0">
-                  <p className="font-display font-bold text-[#0D2B2C]">Challenge Active</p>
-                  <p className="text-[#5F7A78] break-all">
-                    Ref: <span className="font-mono text-[#0D2B2C]">{challengeData.requestReference}</span>
-                  </p>
-                  <p className="text-[#5F7A78]">
-                    Expires: {new Date(challengeData.expiresAt).toLocaleTimeString()}
-                  </p>
-                  {challengeData.proofRequest?.simulated && (
-                    <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#FFE6DF] text-[#C2401F] font-semibold">
-                      Dev Simulated Mode
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {integrationMode === 'development_mock' && (
-                <div className="p-3.5 rounded-[14px] bg-[#EEF5F2] border border-[#D6E5E0] space-y-2.5">
-                  <p className="text-xs font-bold text-[#0D3B3D]">
-                    Development Wallet Helper (Ed25519 Signer)
-                  </p>
-                  <div className="space-y-2">
-                    <input
-                      type="email"
-                      value={devEmail}
-                      onChange={(e) => setDevEmail(e.target.value)}
-                      placeholder="Enrolled user email"
-                      className="pc-input w-full px-3 py-2 text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleDevWalletSign}
-                      className="pc-btn pc-btn-teal w-full py-2 px-3 text-xs"
-                    >
-                      Sign with Dev Wallet
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label className="block mb-1.5">Signed Verifiable Presentation (JSON)</label>
-                <textarea
-                  rows={4}
-                  value={presentationJson}
-                  onChange={(e) => setPresentationJson(e.target.value)}
-                  placeholder="Paste your IDS wallet signed VerifiablePresentation JSON here..."
-                  className="pc-input w-full px-3 py-2.5 text-xs font-mono"
-                  required
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={loading || !presentationJson.trim()}
-                  className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
-                >
-                  {loading ? 'Verifying Proof...' : 'Verify & Sign In'}
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    setStep('select');
-                    setChallengeData(null);
-                    setError('');
-                    setSuccess('');
-                  }}
-                  className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
-                >
-                  Reset
-                </button>
-              </div>
-            </form>
-          )}
+          </form>
         </div>
       </div>
     </div>

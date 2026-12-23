@@ -51,10 +51,21 @@ async function revokeShare(id, holderId) {
   return res.rows[0] || null;
 }
 
+async function deleteShare(id, holderId) {
+  const res = await query(
+    `DELETE FROM credential_shares
+     WHERE id = $1 AND holder_id = $2
+     RETURNING id, credential_id`,
+    [id, holderId]
+  );
+  return res.rows[0] || null;
+}
+
 module.exports = {
   createShare,
   findShareByTokenHash,
   listSharesByHolder,
   findShareById,
   revokeShare,
+  deleteShare,
 };

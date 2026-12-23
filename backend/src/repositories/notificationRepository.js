@@ -12,11 +12,15 @@ async function createNotification({ userId, title, message, notificationType = '
 
 async function listUserNotifications(userId, limit = 20) {
   const res = await query(
-    `SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`,
+    `SELECT * FROM notifications
+     WHERE user_id = $1 AND archived_at IS NULL
+     ORDER BY created_at DESC LIMIT $2`,
     [userId, limit]
   );
   const unreadRes = await query(
-    `SELECT COUNT(*)::int AS unread_count FROM notifications WHERE user_id = $1 AND is_read = FALSE`,
+    `SELECT COUNT(*)::int AS unread_count
+     FROM notifications
+     WHERE user_id = $1 AND is_read = FALSE AND archived_at IS NULL`,
     [userId]
   );
   return {
@@ -27,14 +31,32 @@ async function listUserNotifications(userId, limit = 20) {
 
 async function markAsRead(id, userId) {
   const res = await query(
-    `UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2 RETURNING *`,
+    `UPDATE notifications
+     SET is_read = TRUE
+     WHERE id = $1 AND user_id = $2 AND archived_at IS NULL
+     RETURNING *`,
     [id, userId]
   );
   return res.rows[0] || null;
 }
 
 async function markAllAsRead(userId) {
-  await query(`UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE`, [userId]);
+  await query(
+    `UPDATE notifications
+     SET is_read = TRUE
+     WHERE user_id = $1 AND is_read = FALSE AND archived_at IS NULL`,
+    [userId]
+  );
+}
+
+async function archiveNotification(id, userId) {
+  const res = await query(
+    `DELETE FROM notifications
+     WHERE id = $1 AND user_id = $2
+     RETURNING id, is_read`,
+    [id, userId]
+  );
+  return res.rows[0] || null;
 }
 
 module.exports = {
@@ -42,4 +64,5 @@ module.exports = {
   listUserNotifications,
   markAsRead,
   markAllAsRead,
+  archiveNotification,
 };

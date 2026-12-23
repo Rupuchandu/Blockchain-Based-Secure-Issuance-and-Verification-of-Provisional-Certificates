@@ -30,14 +30,25 @@ State-changing authenticated requests (`POST`, `PUT`, `PATCH`, `DELETE`) require
 ### Authentication
 - `POST /api/v1/auth/challenge` — Generate single-use cryptographic challenge and IDS proof request.
 - `POST /api/v1/auth/verify-proof` — Verify signed Verifiable Presentation, bind DID+Role, issue HTTP-only session cookie + CSRF token.
-- `GET /api/v1/auth/session` — Validate active session and rotate CSRF token.
+- `POST /api/v1/auth/qr/challenge` — Start a short-lived sign-in request bound to an enrolled email and role; returns separate one-time mobile and desktop-poll tokens.
+- `POST /api/v1/auth/qr/mobile/request` — Retrieve the IDS proof request for a scanned mobile token.
+- `POST /api/v1/auth/qr/mobile/verify` — Verify the signed wallet presentation and ensure its DID matches the selected active account.
+- `POST /api/v1/auth/qr/mobile/approve` — Confirm the verified account on mobile; only then can the desktop poll create a session.
+- `POST /api/v1/auth/qr/mobile/reject`, `POST /api/v1/auth/qr/cancel` — Decline or cancel a pending request.
+- `POST /api/v1/auth/qr/poll` — Poll a desktop request; issues its HTTP-only session cookie only after mobile proof and approval.
+- `GET /api/v1/auth/session` — Return the active session and rotate CSRF token, or `{ "authenticated": false }` when signed out.
 - `GET /api/v1/auth/profile` — Return authenticated user's profile.
 - `POST /api/v1/auth/logout` — Revoke server-side session and clear cookie.
 - `POST /api/v1/auth/dev-wallet-sign` — Mounted ONLY when `NODE_ENV !== 'production'` and `CREDENTIAL_INTEGRATION_MODE=development_mock`.
 
+The QR contains only a high-entropy, short-lived mobile token—not account claims or personal details. Mobile account details are returned only after the wallet proof's DID and selected role match the enrolled user.
+
 ### Users, Roles & Institution (Admin / Authorized)
 - `GET /api/v1/users` — Paginated user list with search, role, and status filters (`ADMIN`).
 - `POST /api/v1/users` — Enroll user and optional student academic profile (`ADMIN`).
+- `POST /api/v1/users/bulk/validate` — Validate role-specific user rows and report valid, duplicate, and invalid records (`ADMIN`; up to 500 rows).
+- `POST /api/v1/users/bulk` — Register valid role-specific user rows atomically while skipping duplicates and invalid records (`ADMIN`; up to 500 rows).
+- `DELETE /api/v1/users/:id` — Archive a user and revoke their sessions without deleting credential or audit history (`ADMIN`).
 - `GET /api/v1/users/roles` — List roles and user counts (`ADMIN`).
 - `GET /api/v1/users/holders` — List active student holders (`ADMIN`, `ISSUER`).
 - `GET /api/v1/users/institution` — Read institution settings (`ADMIN`, `ISSUER`).
@@ -46,23 +57,30 @@ State-changing authenticated requests (`POST`, `PUT`, `PATCH`, `DELETE`) require
 - `PATCH /api/v1/users/:id/role`, `PATCH /api/v1/users/:id/status` (`ADMIN`).
 
 ### Certificate Templates (`ISSUER` only)
+- `POST /api/v1/templates/assets` — Legacy issuer-authorized PNG/JPEG asset upload (up to 2 MB); uploaded backgrounds are no longer used in template previews or generated PDFs.
 - `GET /api/v1/templates`, `POST /api/v1/templates`, `GET /api/v1/templates/:id`, `PUT /api/v1/templates/:id`, `POST /api/v1/templates/:id/duplicate`, `PATCH /api/v1/templates/:id/archive`.
+- Template configuration is versioned as JSONB and stores institutional branding and certificate content. Issued credentials retain an immutable template snapshot.
 
 ### Credentials
-- `POST /api/v1/credentials/issue` — Issue signed credential (`ISSUER`, idempotency-safe).
+- `POST /api/v1/credentials/bulk/validate` — Validate up to 100 records against active Holder accounts and existing certificates (`ISSUER`).
+- `POST /api/v1/credentials/issue` — Issue a signed credential (`ISSUER`, idempotency-safe); an active matching Holder/template/academic record returns `409` rather than creating a duplicate.
+- Certificate claims can include `fatherName`, `motherName`, `hallTicketNumber`, `aadhaarLastFour` (four digits only), `examMonthYear`, and `classification`. No full Aadhaar number is requested or stored.
+- Bulk issuance sends validated rows through the same issue endpoint individually so each IDS offer, delivery result, and failure is recorded independently.
 - `GET /api/v1/credentials` — Role-scoped list (`ADMIN` all, `ISSUER` own issued, `HOLDER` own).
 - `GET /api/v1/credentials/:id`, `GET /api/v1/credentials/:id/status`.
 - `GET /api/v1/credentials/:id/download` — Download certificate PDF (`ADMIN`, `ISSUER` own, `HOLDER` own).
-- `POST /api/v1/credentials/:id/retry-delivery` (`ISSUER` own).
-- `POST /api/v1/credentials/:id/revoke` (`ISSUER` own, when supported).
+- `POST /api/v1/credentials/:id/retry-delivery` and `GET /api/v1/credentials/:id/offer-status` (`ISSUER` own). Real mode checks the e-IDStack OOB offer; it does not mark a wallet offer delivered without an upstream status.
+- `POST /api/v1/credentials/:id/revoke` — Revoke a credential when the configured integration supports it (`ADMIN`, `ISSUER` own). The e-IDStack API Guide does not support remote revocation.
 
 ### Holder Wallet (`HOLDER` only)
 - `GET /api/v1/holder/credentials`, `GET /api/v1/holder/credentials/:id`.
 - `POST /api/v1/holder/credentials/:id/share` — Generate high-entropy QR/deep-link share.
 - `GET /api/v1/holder/shares`, `DELETE /api/v1/holder/shares/:id`.
+- `DELETE /api/v1/notifications/:id` — Archive the authenticated user's notification without deleting its record.
 
 ### Verification (`VERIFIER` / `ADMIN`)
 - `POST /api/v1/verification/qr`, `POST /api/v1/verification/link`, `POST /api/v1/verification/presentation` (`VERIFIER`).
+- `POST /api/v1/verification/proof-requests` and `GET /api/v1/verification/proof-requests/:id/status` (`VERIFIER`). Real mode returns a wallet QR and accepts only complete proofs with `verified` and `issuerTrusted` both true.
 - `GET /api/v1/verification/history` (`VERIFIER` own history).
 - `GET /api/v1/verification/:id` (`ADMIN` or owning `VERIFIER`).
 

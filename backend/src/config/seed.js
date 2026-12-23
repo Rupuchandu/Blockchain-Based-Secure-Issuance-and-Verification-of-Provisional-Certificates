@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { getPool } = require('./db');
+const { hashPassword } = require('../utils/crypto');
 
 async function runSeeds() {
   const pool = getPool();
@@ -12,8 +13,9 @@ async function runSeeds() {
   console.log('Baseline roles seeded.');
 
   // Bootstrap initial admin & institution if provided in environment
-  const adminDid = process.env.BOOTSTRAP_ADMIN_DID;
+  const adminDid = process.env.BOOTSTRAP_ADMIN_DID || null;
   const adminEmail = process.env.BOOTSTRAP_ADMIN_EMAIL;
+  const adminPassword = process.env.BOOTSTRAP_ADMIN_PASSWORD || null;
   const adminName = process.env.BOOTSTRAP_ADMIN_NAME || 'System Administrator';
   const instCode = process.env.BOOTSTRAP_INSTITUTION_CODE;
   const instName = process.env.BOOTSTRAP_INSTITUTION_NAME;
@@ -28,14 +30,15 @@ async function runSeeds() {
       [instName, instCode, instAddr]
     );
 
-    if (adminEmail && adminDid) {
+    if (adminEmail) {
       const roleRes = await pool.query(`SELECT id FROM roles WHERE role_name = 'ADMIN'`);
       if (roleRes.rows.length > 0) {
+        const passwordHash = adminPassword ? hashPassword(adminPassword) : null;
         await pool.query(
-          `INSERT INTO users (full_name, email, did, role_id, institution_id, account_status)
-           VALUES ($1, $2, $3, $4, $5, 'ACTIVE')
-           ON CONFLICT (email) DO NOTHING`,
-          [adminName, adminEmail, adminDid, roleRes.rows[0].id, instRes.rows[0].id]
+          `INSERT INTO users (full_name, email, password_hash, did, role_id, institution_id, account_status)
+           VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE')
+           ON CONFLICT (LOWER(email)) WHERE archived_at IS NULL DO NOTHING`,
+          [adminName, adminEmail, passwordHash, adminDid, roleRes.rows[0].id, instRes.rows[0].id]
         );
         console.log(`Bootstrapped initial ADMIN account: ${adminEmail}`);
       }

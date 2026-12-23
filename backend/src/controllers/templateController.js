@@ -142,6 +142,32 @@ async function archiveTemplate(req, res, next) {
   }
 }
 
+async function deleteTemplate(req, res, next) {
+  try {
+    const existing = await templateRepo.findTemplateById(req.params.id);
+    if (!existing) throw new NotFoundError('Certificate template not found.');
+    if (req.user.institutionId && existing.institution_id !== req.user.institutionId) {
+      throw new ForbiddenError('You cannot delete templates from another institution.');
+    }
+
+    const deleted = await templateRepo.deleteTemplate(existing.id);
+    if (!deleted) throw new NotFoundError('Certificate template not found.');
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: deleted.deletedMode === 'HARD' ? 'TEMPLATE_DELETED' : 'TEMPLATE_ARCHIVED',
+      resourceType: 'TEMPLATE',
+      resourceId: deleted.id,
+      result: 'SUCCESS',
+      metadata: { templateName: deleted.template_name, deletedMode: deleted.deletedMode },
+    });
+
+    return sendSuccess(res, 200, 'Certificate template deleted successfully.', { template: deleted });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   listTemplates,
   getTemplate,
@@ -149,4 +175,5 @@ module.exports = {
   updateTemplate,
   duplicateTemplate,
   archiveTemplate,
+  deleteTemplate,
 };

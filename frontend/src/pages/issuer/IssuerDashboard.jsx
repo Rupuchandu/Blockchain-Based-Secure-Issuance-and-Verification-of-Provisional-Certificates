@@ -1,31 +1,89 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import { AlertBanner, StatCard } from '../../components/common/Toast';
 import { DashboardHeroBanner, SectionCard } from '../../components/common/DashboardPrimitives';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
+import { ConfirmDialog } from '../../components/common/Modal';
 import { IssuanceTrendChart } from '../../components/charts/Charts';
-import { IconAlert, IconCertificate, IconDocumentCheck, IconShare } from '../../components/common/Icons';
+import { IconAlert, IconCertificate, IconDocumentCheck, IconShare, IconTrash } from '../../components/common/Icons';
 
 export function IssuerDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteTemplateTarget, setDeleteTemplateTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.get('/dashboard/issuer');
+      setData(res.data);
+    } catch (err) {
+      setError(err.message || 'Unable to load issuer dashboard.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    api
-      .get('/dashboard/issuer')
-      .then((res) => setData(res.data))
-      .catch((err) => setError(err.message || 'Unable to load issuer dashboard.'))
-      .finally(() => setLoading(false));
-  }, []);
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/credentials/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const identifier = deleteTarget.credential_identifier;
+      setData((prev) => prev ? {
+        ...prev,
+        recentCertificates: (prev.recentCertificates || []).filter((item) => item.id !== deletedId),
+      } : prev);
+      setSuccess(`Certificate ${identifier} was deleted.`);
+      setDeleteTarget(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || 'Unable to delete certificate.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteTemplate = async () => {
+    if (!deleteTemplateTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/templates/${deleteTemplateTarget.id}`);
+      const deletedId = deleteTemplateTarget.id;
+      const name = deleteTemplateTarget.template_name;
+      setData((prev) => prev ? {
+        ...prev,
+        recentTemplates: (prev.recentTemplates || []).filter((item) => item.id !== deletedId),
+      } : prev);
+      setSuccess(`Deleted template "${name}".`);
+      setDeleteTemplateTarget(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || 'Unable to delete template.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const stats = data?.stats || {};
 
   return (
     <div className="space-y-[18px]">
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <DashboardHeroBanner
         badge="Examination Cell Issuance Portal • Hyperledger Indy"
@@ -99,17 +157,30 @@ export function IssuerDashboard() {
               <p className="text-xs text-[#5F7A78]">No templates created yet.</p>
             ) : (
               data.recentTemplates.map((tpl) => (
-                <Link
+                <div
                   key={tpl.id}
-                  to={`/issuer/templates/${tpl.id}/edit`}
-                  className="block p-3.5 rounded-[14px] bg-[#EEF5F2]/60 border border-[#D6E5E0] hover:bg-[#DCF5EE]/50 transition"
+                  className="p-3.5 rounded-[14px] bg-[#EEF5F2]/60 border border-[#D6E5E0] hover:bg-[#DCF5EE]/50 transition flex items-center justify-between gap-2"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-bold text-[#0D2B2C] truncate">{tpl.template_name}</p>
-                    <StatusBadge value={tpl.status} />
-                  </div>
-                  <p className="text-xs text-[#5F7A78] mt-1">Version {tpl.version}</p>
-                </Link>
+                  <Link
+                    to={`/issuer/templates/${tpl.id}/edit`}
+                    className="min-w-0 flex-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold text-[#0D2B2C] truncate">{tpl.template_name}</p>
+                      <StatusBadge value={tpl.status} />
+                    </div>
+                    <p className="text-xs text-[#5F7A78] mt-1">Version {tpl.version}</p>
+                  </Link>
+                  <button
+                    type="button"
+                    title="Delete template"
+                    aria-label={`Delete ${tpl.template_name}`}
+                    onClick={() => setDeleteTemplateTarget(tpl)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md shrink-0"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
+                </div>
               ))
             )}
           </div>
@@ -139,9 +210,45 @@ export function IssuerDashboard() {
             { key: 'degree', label: 'Degree' },
             { key: 'credential_status', label: 'Status', render: (r) => <StatusBadge value={r.credential_status} /> },
             { key: 'delivery_status', label: 'Delivery', render: (r) => <StatusBadge value={r.delivery_status} /> },
+            {
+              key: 'actions',
+              label: 'Actions',
+              render: (r) => (
+                <button
+                  type="button"
+                  title="Delete certificate"
+                  aria-label={`Delete ${r.credential_identifier}`}
+                  onClick={() => setDeleteTarget(r)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
+            },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={busy}
+        danger
+        title="Delete Certificate"
+        message={`Delete ${deleteTarget?.credential_identifier || 'this certificate'}? It will be removed and will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
+      <ConfirmDialog
+        open={Boolean(deleteTemplateTarget)}
+        onClose={() => setDeleteTemplateTarget(null)}
+        onConfirm={handleDeleteTemplate}
+        loading={busy}
+        danger
+        title="Delete Certificate Template"
+        message={`Delete "${deleteTemplateTarget?.template_name || 'this template'}"? It will be removed and will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

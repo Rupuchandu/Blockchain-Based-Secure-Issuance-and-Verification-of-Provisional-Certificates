@@ -11,7 +11,9 @@ async function logEvent({ userId = null, action, resourceType, resourceId = null
 }
 
 async function listAuditLogs({ search = '', result = '', page = 1, limit = 20 }) {
-  const conditions = [];
+  const conditions = [
+    `NOT EXISTS (SELECT 1 FROM hidden_log_records hlr WHERE hlr.log_type = 'AUDIT_LOG' AND hlr.record_id = a.id)`,
+  ];
   const params = [];
   let idx = 1;
 
@@ -57,7 +59,20 @@ async function listAuditLogs({ search = '', result = '', page = 1, limit = 20 })
   };
 }
 
+async function hideAuditLog(id, userId) {
+  const existsRes = await query(`SELECT id FROM audit_logs WHERE id = $1`, [id]);
+  if (existsRes.rows.length === 0) return null;
+  await query(
+    `INSERT INTO hidden_log_records (log_type, record_id, hidden_by)
+     VALUES ('AUDIT_LOG', $1, $2)
+     ON CONFLICT (log_type, record_id) DO NOTHING`,
+    [id, userId || null]
+  );
+  return { id };
+}
+
 module.exports = {
   logEvent,
   listAuditLogs,
+  hideAuditLog,
 };

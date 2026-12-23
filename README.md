@@ -66,6 +66,18 @@ npm run db:seed
 npm run db:seed:dev
 ```
 
+For the first Admin account, configure `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`,
+`BOOTSTRAP_ADMIN_DID`, `BOOTSTRAP_INSTITUTION_NAME`, and `BOOTSTRAP_INSTITUTION_CODE`
+in `backend/.env` before running `db:seed`. The Admin DID must belong to the administrator's
+wallet; there is no default Admin login. After signing in, enroll Issuer, Holder, and Verifier
+accounts from **Admin → Users & Roles**, including each user's enrolled DID. A student identity
+uses the application role `HOLDER`.
+
+If sign-in reports that the email and role do not match, confirm the account exists, is active,
+and has the same DID as the wallet being used. For the initial Admin, run the migration and seed
+commands from the `backend` directory after checking the bootstrap values. Do not select Admin
+for a Holder identity or change a user's role merely to bypass identity matching.
+
 4. **Start development servers**:
 ```bash
 # Terminal 1 — Backend API (http://localhost:5000)
@@ -74,6 +86,27 @@ npm run dev:backend
 # Terminal 2 — Frontend SPA (http://localhost:5173)
 npm run dev:frontend
 ```
+
+Sign-in uses the original role selection and single-use signed challenge flow. Scan the challenge
+QR with the enrolled wallet, then submit its signed Verifiable Presentation for verification.
+For local development, set `AUTH_INTEGRATION_MODE=development_mock` to enable the optional
+development wallet signer on the login page without changing `CREDENTIAL_INTEGRATION_MODE`.
+Simulated authentication is rejected in production. The development signer requires the enrolled
+user email for the selected role; for the configured Admin account, use the bootstrap Admin email.
+
+### e-IDStack API Guide configuration
+
+Real issuance uses the guide's `POST /issuance/oob-offer` flow and sends the API key only as
+`Authorization: Bearer ...`. Provision the Provisional Academic Certificate schema and its
+credential definition once, then set the returned IDs as `IDS_SCHEMA_ID` and
+`IDS_CREDENTIAL_DEFINITION_ID` in `backend/.env`. The credential definition must use
+`supportRevocation: false`; schema and credential-definition IDs are immutable, so do not create
+them automatically during application startup. To provision them deliberately, run
+`npm --prefix backend run ids:setup`; it displays an irreversible-action prompt and prints the IDs
+to add to `backend/.env`. `GET /whoami` is used for the API connectivity check. The guide's
+proof-request flow requires an interactive wallet response; it is not the same as ProCertify's
+login proof flow. The guide does not support remote revocation, so real-mode revocation requests
+are rejected rather than reported as successful.
 
 5. **Run tests and production build**:
 ```bash

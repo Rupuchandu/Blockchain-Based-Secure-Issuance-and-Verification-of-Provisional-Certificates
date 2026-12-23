@@ -4,6 +4,7 @@ import { api } from '../../services/api';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import { AlertBanner } from '../../components/common/Toast';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
+import { BulkIssuePanel } from './BulkIssuePanel';
 
 export function IssueCertificatePage() {
   const navigate = useNavigate();
@@ -11,22 +12,28 @@ export function IssueCertificatePage() {
   const [holders, setHolders] = useState([]);
   const [templateId, setTemplateId] = useState('');
   const [holderId, setHolderId] = useState('');
+  const [issuanceMode, setIssuanceMode] = useState('manual');
   const [form, setForm] = useState({
     studentName: '',
+    fatherName: '',
+    motherName: '',
     rollNumber: '',
+    hallTicketNumber: '',
+    aadhaarLastFour: '',
     registrationNumber: '',
-    degree: 'Bachelor of Technology',
-    branch: 'Computer Science & Engineering',
-    academicYear: '2022-2026',
-    graduationYear: 2026,
-    cgpa: '9.00',
+    degree: '',
+    branch: '',
+    academicYear: '',
+    graduationYear: '',
+    cgpa: '',
+    examMonthYear: '',
+    classification: '',
     issueDate: new Date().toISOString().slice(0, 10),
     validityMonths: 12,
     issuerName: '',
     issuerDesignation: 'Controller of Examinations',
     remarks: '',
   });
-  const [idempotencyKey] = useState(() => `issue-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -54,13 +61,19 @@ export function IssueCertificatePage() {
           setForm((prev) => ({
             ...prev,
             studentName: h.full_name || '',
+            fatherName: '',
+            motherName: '',
             rollNumber: h.roll_number || '',
+            hallTicketNumber: h.roll_number || '',
+            aadhaarLastFour: '',
             registrationNumber: h.registration_number || '',
             degree: h.degree || prev.degree,
             branch: h.branch || prev.branch,
             academicYear: h.academic_year || prev.academicYear,
             graduationYear: h.graduation_year || prev.graduationYear,
             cgpa: h.cgpa || prev.cgpa,
+            examMonthYear: '',
+            classification: '',
           }));
         }
       })
@@ -69,6 +82,17 @@ export function IssueCertificatePage() {
 
   const selectedTemplate = templates.find((t) => t.id === templateId);
 
+  const handleTemplateChange = (nextId) => {
+    setTemplateId(nextId);
+    const config = templates.find((item) => item.id === nextId)?.template_configuration || {};
+    setForm((prev) => ({
+      ...prev,
+      validityMonths: config.validityMonths ?? prev.validityMonths,
+      issuerName: config.issuerName || prev.issuerName,
+      issuerDesignation: config.issuerDesignation || prev.issuerDesignation,
+    }));
+  };
+
   const handleHolderChange = (nextId) => {
     setHolderId(nextId);
     const h = holders.find((item) => item.id === nextId);
@@ -76,13 +100,19 @@ export function IssueCertificatePage() {
       setForm((prev) => ({
         ...prev,
         studentName: h.full_name || '',
+        fatherName: '',
+        motherName: '',
         rollNumber: h.roll_number || '',
+        hallTicketNumber: h.roll_number || '',
+        aadhaarLastFour: '',
         registrationNumber: h.registration_number || '',
         degree: h.degree || prev.degree,
         branch: h.branch || prev.branch,
         academicYear: h.academic_year || prev.academicYear,
         graduationYear: h.graduation_year || prev.graduationYear,
         cgpa: h.cgpa || prev.cgpa,
+        examMonthYear: '',
+        classification: '',
       }));
     }
   };
@@ -100,7 +130,7 @@ export function IssueCertificatePage() {
         graduationYear: Number(form.graduationYear),
         cgpa: Number(form.cgpa),
         validityMonths: Number(form.validityMonths),
-        idempotencyKey,
+        idempotencyKey: `issue-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
       });
       setSuccess(
         `Provisional Certificate ${res.data.credential.credential_identifier} issued${
@@ -109,7 +139,10 @@ export function IssueCertificatePage() {
       );
       setTimeout(() => navigate('/issuer/credentials'), 1200);
     } catch (err) {
-      setError(err.message || 'Credential issuance failed.');
+      const detailText = Array.isArray(err.details) && err.details.length > 0
+        ? err.details.map((d) => (d.path ? `${d.path}: ${d.message}` : d.message)).join('; ')
+        : '';
+      setError(detailText ? `${err.message}: ${detailText}` : err.message || 'Credential issuance failed.');
     } finally {
       setSubmitting(false);
     }
@@ -125,6 +158,32 @@ export function IssueCertificatePage() {
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
       {success && <AlertBanner type="success" message={success} />}
 
+      <div className="flex flex-wrap gap-2">
+        {[
+          ['manual', 'Manual Issuance'],
+          ['bulk', 'Bulk Issuance'],
+        ].map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setIssuanceMode(mode)}
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+              issuanceMode === mode ? 'bg-[#0D3B3D] text-white' : 'bg-white text-[#0D2B2C] border border-[#D6E5E0]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {issuanceMode === 'bulk' ? (
+        <BulkIssuePanel
+          templates={templates}
+          holders={holders}
+          selectedTemplateId={templateId}
+          onTemplateChange={handleTemplateChange}
+        />
+      ) : (
       <form onSubmit={handleSubmit} className="grid grid-cols-1 xl:grid-cols-2 gap-[18px] items-start">
         <div className="card-surface p-6 space-y-4">
           <div>
@@ -132,7 +191,7 @@ export function IssueCertificatePage() {
             <select
               required
               value={templateId}
-              onChange={(e) => setTemplateId(e.target.value)}
+              onChange={(e) => handleTemplateChange(e.target.value)}
               className="pc-input w-full px-3.5 py-2"
             >
               {templates.length === 0 && <option value="">No active templates available</option>}
@@ -145,20 +204,25 @@ export function IssueCertificatePage() {
           </div>
 
           <div>
-            <label className="block mb-1.5">Enrolled Student (Holder DID)</label>
+            <label className="block mb-1.5">Registered Student (Holder)</label>
             <select
               required
               value={holderId}
               onChange={(e) => handleHolderChange(e.target.value)}
               className="pc-input w-full px-3.5 py-2"
             >
-              {holders.length === 0 && <option value="">No enrolled holders available</option>}
+              {holders.length === 0 && <option value="">No registered holders available</option>}
               {holders.map((h) => (
                 <option key={h.id} value={h.id}>
-                  {h.full_name} ({h.email})
+                  {h.full_name} ({h.email}){h.roll_number ? ` — ${h.roll_number}` : ''}{h.account_status !== 'ACTIVE' ? ` [${h.account_status}]` : ''}
                 </option>
               ))}
             </select>
+            {holders.find((h) => h.id === holderId)?.account_status && holders.find((h) => h.id === holderId)?.account_status !== 'ACTIVE' && (
+              <p className="mt-1 text-xs text-[#C2401F]">
+                This holder account is currently inactive. Ask an administrator to activate it before issuing.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -168,6 +232,62 @@ export function IssueCertificatePage() {
                 required
                 value={form.studentName}
                 onChange={(e) => setForm({ ...form, studentName: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Father&apos;s Name</label>
+              <input
+                value={form.fatherName}
+                onChange={(e) => setForm({ ...form, fatherName: e.target.value })}
+                placeholder="Sri. Father's Name"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Mother&apos;s Name</label>
+              <input
+                value={form.motherName}
+                onChange={(e) => setForm({ ...form, motherName: e.target.value })}
+                placeholder="Smt. Mother's Name"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Hall Ticket No.</label>
+              <input
+                value={form.hallTicketNumber}
+                onChange={(e) => setForm({ ...form, hallTicketNumber: e.target.value })}
+                placeholder="e.g. 22X51A0501"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Aadhaar Last 4 Digits</label>
+              <input
+                maxLength={4}
+                pattern="\d{4}"
+                value={form.aadhaarLastFour}
+                onChange={(e) => setForm({ ...form, aadhaarLastFour: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                placeholder="1234"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Exam Month &amp; Year</label>
+              <input
+                value={form.examMonthYear}
+                onChange={(e) => setForm({ ...form, examMonthYear: e.target.value })}
+                placeholder="e.g. May, 2026"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Classification</label>
+              <input
+                value={form.classification}
+                onChange={(e) => setForm({ ...form, classification: e.target.value })}
+                placeholder="e.g. First Class with Distinction"
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
@@ -272,12 +392,33 @@ export function IssueCertificatePage() {
             />
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block mb-1.5">Issuer Name</label>
+              <input
+                required
+                value={form.issuerName}
+                onChange={(e) => setForm({ ...form, issuerName: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Issuer Designation</label>
+              <input
+                required
+                value={form.issuerDesignation}
+                onChange={(e) => setForm({ ...form, issuerDesignation: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={submitting || !templateId || !holderId}
             className="pc-btn pc-btn-coral w-full py-3 text-sm disabled:opacity-60"
           >
-            {submitting ? 'Signing & Issuing Credential...' : 'Issue Signed Verifiable Credential'}
+            {submitting ? 'Signing & Issuing Credential...' : 'Issue Certificate'}
           </button>
         </div>
 
@@ -296,6 +437,7 @@ export function IssueCertificatePage() {
           />
         </div>
       </form>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { env } = require('../config/env');
 const { authenticateSession, validateRequest } = require('../middleware/authMiddleware');
-const { challengeSchema, verifyProofSchema, devWalletSignSchema } = require('../validators/schemas');
+const { loginSchema, challengeSchema, verifyProofSchema, devWalletSignSchema } = require('../validators/schemas');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
@@ -19,14 +19,15 @@ const authLimiter = rateLimit({
   },
 });
 
+router.post('/login', authLimiter, validateRequest(loginSchema), authController.login);
 router.post('/challenge', authLimiter, validateRequest(challengeSchema), authController.createChallenge);
 router.post('/verify-proof', authLimiter, validateRequest(verifyProofSchema), authController.verifyProof);
 
-if (env.nodeEnv !== 'production' && env.credentialIntegrationMode === 'development_mock') {
+if (env.nodeEnv !== 'production' && env.authIntegrationMode === 'development_mock') {
   router.post('/dev-wallet-sign', authLimiter, validateRequest(devWalletSignSchema), authController.devWalletSign);
 }
 
-router.get('/session', authenticateSession, authController.getSession);
+router.get('/session', authController.getSession);
 router.get('/profile', authenticateSession, authController.getProfile);
 router.post('/logout', authenticateSession, authController.logout);
 

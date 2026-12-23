@@ -20,6 +20,15 @@ async function issueCredential(req, res, next) {
   }
 }
 
+async function validateBulkIssue(req, res, next) {
+  try {
+    const result = await credentialService.validateBulkIssue(req.body, req.user);
+    return sendSuccess(res, 200, 'Bulk certificate records validated.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function listCredentials(req, res, next) {
   try {
     const { status = '', deliveryStatus = '', search = '', page = 1, limit = 10 } = req.query;
@@ -35,6 +44,7 @@ async function listCredentials(req, res, next) {
       filters.issuerId = req.user.id;
     } else if (req.user.role === 'HOLDER') {
       filters.holderId = req.user.id;
+      filters.excludeHolderDeleted = true;
     }
 
     const data = await credentialRepo.listCredentials(filters);
@@ -115,6 +125,15 @@ async function retryDelivery(req, res, next) {
   }
 }
 
+async function getOfferStatus(req, res, next) {
+  try {
+    const credential = await credentialService.pollCredentialOfferStatus(req.params.id, req.user);
+    return sendSuccess(res, 200, 'e-IDStack credential offer status retrieved.', { credential });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function revokeCredential(req, res, next) {
   try {
     const credential = await credentialService.revokeCredential(req.params.id, req.body?.reason, req.user);
@@ -124,12 +143,52 @@ async function revokeCredential(req, res, next) {
   }
 }
 
+async function deleteCredential(req, res, next) {
+  try {
+    const existing = await credentialRepo.findCredentialById(req.params.id);
+    authorizeCredentialRead(existing, req.user);
+
+    if (req.user.role === 'HOLDER') {
+      const hidden = await credentialRepo.hideCredentialForHolder(existing.id, req.user.id);
+      if (!hidden) throw new NotFoundError('Credential not found.');
+      await auditRepo.logEvent({
+        userId: req.user.id,
+        action: 'CREDENTIAL_HIDDEN_BY_HOLDER',
+        resourceType: 'CREDENTIAL',
+        resourceId: existing.id,
+        result: 'SUCCESS',
+        metadata: { credentialIdentifier: existing.credential_identifier },
+      });
+      return sendSuccess(res, 200, 'Certificate deleted successfully.', { id: existing.id });
+    }
+
+    const deleted = await credentialRepo.deleteCredential(existing.id);
+    if (!deleted) throw new NotFoundError('Credential not found.');
+
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'CREDENTIAL_DELETED',
+      resourceType: 'CREDENTIAL',
+      resourceId: deleted.id,
+      result: 'SUCCESS',
+      metadata: { credentialIdentifier: deleted.credential_identifier },
+    });
+
+    return sendSuccess(res, 200, 'Certificate deleted successfully.', { credential: deleted });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   issueCredential,
+  validateBulkIssue,
   listCredentials,
   getCredential,
   getCredentialStatus,
   downloadCredentialPdf,
   retryDelivery,
+  getOfferStatus,
   revokeCredential,
+  deleteCredential,
 };

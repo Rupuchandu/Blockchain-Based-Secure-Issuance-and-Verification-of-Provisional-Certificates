@@ -1,6 +1,11 @@
 const { env } = require('../../config/env');
-const { generateSecureToken, sha256Hex } = require('../../utils/crypto');
-const { UnauthorizedError, ForbiddenError, BadRequestError, NotFoundError } = require('../../utils/errors');
+const { generateSecureToken, sha256Hex, verifyPassword } = require('../../utils/crypto');
+const {
+  UnauthorizedError,
+  ForbiddenError,
+  BadRequestError,
+  NotFoundError,
+} = require('../../utils/errors');
 const sessionRepo = require('../../repositories/sessionRepository');
 const userRepo = require('../../repositories/userRepository');
 const auditRepo = require('../../repositories/auditRepository');
@@ -140,7 +145,7 @@ async function verifyLoginProof({ challenge, requestReference, intendedRole, pre
 }
 
 async function signDevWalletPresentation({ email, did, intendedRole, challenge, requestReference }) {
-  if (env.nodeEnv === 'production' || env.credentialIntegrationMode !== 'development_mock') {
+  if (env.nodeEnv === 'production' || env.authIntegrationMode !== 'development_mock') {
     throw new NotFoundError('Development wallet helper is disabled.');
   }
 
@@ -187,7 +192,105 @@ async function logout(rawSessionToken, userId) {
   }
 }
 
+async function loginWithPassword({ email, password, intendedRole }) {
+  const user = await userRepo.findUserForLoginByEmail(email);
+  if (!user) {
+    await auditRepo.logEvent({
+      action: 'AUTH_LOGIN_FAILED',
+      resourceType: 'SESSION',
+      resourceId: email,
+      result: 'FAILURE',
+      metadata: { reason: 'User not found', intendedRole: intendedRole || null },
+    });
+    throw new UnauthorizedError('Invalid email or password.', 'INVALID_CREDENTIALS');
+  }
+
+  if (intendedRole && user.role_name !== intendedRole) {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_ROLE_MISMATCH',
+      resourceType: 'SESSION',
+      resourceId: user.id,
+      result: 'DENIED',
+      metadata: { intendedRole, actualRole: user.role_name },
+    });
+    throw new ForbiddenError(
+      `This account is registered as ${user.role_name}, not ${intendedRole}. Please select the correct portal role.`,
+      'ROLE_MISMATCH'
+    );
+  }
+
+  if (user.account_status !== 'ACTIVE') {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_ACCOUNT_INACTIVE',
+      resourceType: 'USER',
+      resourceId: user.id,
+      result: 'DENIED',
+      metadata: { accountStatus: user.account_status },
+    });
+    throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
+  }
+
+  if (!user.password_hash) {
+    throw new UnauthorizedError(
+      'No password is set for this account. Please ask an administrator to set a password.',
+      'PASSWORD_NOT_SET'
+    );
+  }
+
+  if (!verifyPassword(password, user.password_hash)) {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_LOGIN_FAILED',
+      resourceType: 'SESSION',
+      resourceId: user.id,
+      result: 'FAILURE',
+      metadata: { reason: 'Invalid password' },
+    });
+    throw new UnauthorizedError('Invalid email or password.', 'INVALID_CREDENTIALS');
+  }
+
+  const rawSessionToken = generateSecureToken(32);
+  const rawCsrfToken = generateSecureToken(24);
+  const sessionExpiresAt = new Date(Date.now() + env.sessionExpiryMinutes * 60 * 1000);
+
+  await sessionRepo.createSession({
+    sessionTokenHash: sha256Hex(rawSessionToken),
+    userId: user.id,
+    csrfTokenHash: sha256Hex(rawCsrfToken),
+    expiresAt: sessionExpiresAt,
+  });
+
+  await userRepo.touchLastLogin(user.id);
+  await auditRepo.logEvent({
+    userId: user.id,
+    action: 'AUTH_LOGIN_SUCCESS',
+    resourceType: 'SESSION',
+    resourceId: user.id,
+    result: 'SUCCESS',
+    metadata: { role: user.role_name, method: 'PASSWORD' },
+  });
+
+  return {
+    sessionToken: rawSessionToken,
+    csrfToken: rawCsrfToken,
+    expiresAt: sessionExpiresAt.toISOString(),
+    user: {
+      id: user.id,
+      fullName: user.full_name,
+      email: user.email,
+      did: user.did,
+      role: user.role_name,
+      institutionId: user.institution_id,
+      institutionName: user.institution_name,
+      accountStatus: user.account_status,
+    },
+  };
+}
+
 module.exports = {
+  loginWithPassword,
   createLoginChallenge,
   verifyLoginProof,
   signDevWalletPresentation,

@@ -3,7 +3,8 @@ import { api } from '../../services/api';
 import { AlertBanner } from '../../components/common/Toast';
 import { PageHeader, SectionCard } from '../../components/common/DashboardPrimitives';
 import { StatusBadge } from '../../components/common/StatusBadge';
-import { IconBell } from '../../components/common/Icons';
+import { ConfirmDialog } from '../../components/common/Modal';
+import { IconBell, IconTrash } from '../../components/common/Icons';
 
 export function NotificationsPage() {
   const [items, setItems] = useState([]);
@@ -11,6 +12,8 @@ export function NotificationsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const loadNotifications = useCallback(async () => {
     setLoading(true);
@@ -47,6 +50,22 @@ export function NotificationsPage() {
       setSuccess('All notifications marked as read.');
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    try {
+      await api.delete(`/notifications/${deleteTarget.id}`);
+      setItems((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+      if (!deleteTarget.is_read) setUnreadCount((count) => Math.max(0, count - 1));
+      setSuccess('Notification deleted.');
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(err.message || 'Unable to delete notification.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -103,20 +122,41 @@ export function NotificationsPage() {
                   </p>
                 </div>
 
-                {!n.is_read && (
+                <div className="flex items-center gap-2">
+                  {!n.is_read && (
+                    <button
+                      type="button"
+                      onClick={() => handleMarkRead(n.id)}
+                      className="pc-btn pc-btn-secondary px-3.5 py-1.5 text-xs"
+                    >
+                      Mark Read
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => handleMarkRead(n.id)}
-                    className="pc-btn pc-btn-secondary px-3.5 py-1.5 text-xs"
+                    title="Delete notification"
+                    aria-label={`Delete notification: ${n.title}`}
+                    onClick={() => setDeleteTarget(n)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
                   >
-                    Mark Read
+                    <IconTrash className="w-4 h-4" />
                   </button>
-                )}
+                </div>
               </div>
             ))}
           </div>
         )}
       </SectionCard>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={busy}
+        danger
+        title="Delete Notification"
+        message={`Delete "${deleteTarget?.title || 'this notification'}"? It will be permanently removed and will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

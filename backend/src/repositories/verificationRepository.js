@@ -57,15 +57,19 @@ async function recordVerificationAttempt({
   });
 }
 
-async function listVerificationLogs({ verifierId = null, status = '', method = '', search = '', page = 1, limit = 15 }) {
+async function listVerificationLogs({ verifierId = null, isAdminView = false, status = '', method = '', search = '', page = 1, limit = 15 }) {
   const conditions = [];
   const params = [];
   let idx = 1;
 
   if (verifierId) {
     conditions.push(`vl.verifier_id = $${idx}`);
+    conditions.push('vl.hidden_by_verifier_at IS NULL');
     params.push(verifierId);
     idx += 1;
+  }
+  if (isAdminView) {
+    conditions.push('vl.admin_deleted_at IS NULL');
   }
   if (status) {
     conditions.push(`vl.verification_status = $${idx}`);
@@ -133,6 +137,46 @@ async function findVerificationById(id) {
   return res.rows[0] || null;
 }
 
+async function deleteVerificationForAdmin(id) {
+  return withTransaction(async (client) => {
+    await client.query('SAVEPOINT try_hard_delete_verification_admin');
+    try {
+      const hardRes = await client.query(
+        `DELETE FROM verification_logs WHERE id = $1 AND admin_deleted_at IS NULL RETURNING id`,
+        [id]
+      );
+      await client.query('RELEASE SAVEPOINT try_hard_delete_verification_admin');
+      if (hardRes.rows.length === 0) return null;
+      return { ...hardRes.rows[0], deletedMode: 'HARD' };
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT try_hard_delete_verification_admin');
+      await client.query('RELEASE SAVEPOINT try_hard_delete_verification_admin');
+      if (!['23503', '23001', 'P0001'].includes(error.code)) throw error;
+      const hideRes = await client.query(
+        `UPDATE verification_logs
+         SET admin_deleted_at = (NOW() AT TIME ZONE 'UTC')
+         WHERE id = $1 AND admin_deleted_at IS NULL
+         RETURNING id`,
+        [id]
+      );
+      if (hideRes.rows.length === 0) return null;
+      return { ...hideRes.rows[0], deletedMode: 'HIDDEN' };
+    }
+  });
+}
+
+async function hideFailedVerificationLog(id, userId) {
+  const existsRes = await query(`SELECT id FROM failed_verification_logs WHERE id = $1`, [id]);
+  if (existsRes.rows.length === 0) return null;
+  await query(
+    `INSERT INTO hidden_log_records (log_type, record_id, hidden_by)
+     VALUES ('FAILED_VERIFICATION_LOG', $1, $2)
+     ON CONFLICT (log_type, record_id) DO NOTHING`,
+    [id, userId || null]
+  );
+  return { id };
+}
+
 async function listFailedVerifications({
   search = '',
   failureCategory = '',
@@ -142,7 +186,9 @@ async function listFailedVerifications({
   page = 1,
   limit = 15,
 }) {
-  const conditions = [];
+  const conditions = [
+    `NOT EXISTS (SELECT 1 FROM hidden_log_records hlr WHERE hlr.log_type = 'FAILED_VERIFICATION_LOG' AND hlr.record_id = fvl.id)`,
+  ];
   const params = [];
   let idx = 1;
 
@@ -207,6 +253,10 @@ async function listFailedVerifications({
      FROM failed_verification_logs fvl
      LEFT JOIN credentials c ON c.id = fvl.credential_id
      WHERE fvl.created_at >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '7 days'
+       AND NOT EXISTS (
+         SELECT 1 FROM hidden_log_records hlr
+         WHERE hlr.log_type = 'FAILED_VERIFICATION_LOG' AND hlr.record_id = fvl.id
+       )
      GROUP BY COALESCE(c.credential_identifier, 'UNRESOLVED')
      HAVING COUNT(*) >= 2
      ORDER BY attempt_count DESC
@@ -238,10 +288,194 @@ async function findFailedVerificationById(id) {
   return res.rows[0] || null;
 }
 
+async function createIdsVerificationRequest({
+  credentialId,
+  verifierId,
+  proofRecordId,
+  shortUrl,
+  expiresAt,
+}) {
+  const res = await query(
+    `INSERT INTO ids_verification_requests (
+       credential_id, verifier_id, proof_record_id, short_url, expires_at
+     ) VALUES ($1, $2, $3, $4, $5)
+     RETURNING *`,
+    [credentialId || null, verifierId, proofRecordId, shortUrl, expiresAt]
+  );
+  return res.rows[0];
+}
+
+async function findIdsVerificationRequest(id) {
+  const res = await query(
+    `SELECT r.*, c.credential_identifier
+     FROM ids_verification_requests r
+     LEFT JOIN credentials c ON c.id = r.credential_id
+     WHERE r.id = $1`,
+    [id]
+  );
+  return res.rows[0] || null;
+}
+
+async function updateIdsVerificationRequestStatus(id, requestStatus) {
+  const res = await query(
+    `UPDATE ids_verification_requests
+     SET request_status = $2, updated_at = (NOW() AT TIME ZONE 'UTC')
+     WHERE id = $1 AND verification_log_id IS NULL
+     RETURNING *`,
+    [id, requestStatus]
+  );
+  return res.rows[0] || null;
+}
+
+async function finalizeIdsVerificationRequest({
+  id,
+  requestStatus,
+  verified,
+  issuerTrusted,
+  verificationStatus,
+  signatureStatus,
+  integrityStatus,
+  expirationStatus,
+  revocationStatus,
+  failureReason,
+  failureCategory,
+}) {
+  return withTransaction(async (client) => {
+    const requestRes = await client.query(
+      `SELECT r.*, c.credential_identifier
+       FROM ids_verification_requests r
+       LEFT JOIN credentials c ON c.id = r.credential_id
+       WHERE r.id = $1
+       FOR UPDATE OF r`,
+      [id]
+    );
+    const request = requestRes.rows[0];
+    if (!request) return null;
+    if (request.verification_log_id) {
+      return { request, verificationId: request.verification_log_id, alreadyFinalized: true };
+    }
+
+    await client.query(
+      `UPDATE ids_verification_requests
+       SET request_status = $2, verified = $3, issuer_trusted = $4,
+           verification_status = $5, integrity_status = $6, expiration_status = $7,
+           revocation_status = $8, failure_reason = $9,
+           updated_at = (NOW() AT TIME ZONE 'UTC')
+       WHERE id = $1`,
+      [
+        id,
+        requestStatus,
+        verified,
+        issuerTrusted,
+        verificationStatus,
+        integrityStatus,
+        expirationStatus,
+        revocationStatus,
+        failureReason,
+      ]
+    );
+
+    const logRes = await client.query(
+      `INSERT INTO verification_logs (
+        credential_id, verifier_id, verification_method, verification_status,
+        signature_status, integrity_status, expiration_status, revocation_status, failure_reason
+      ) VALUES ($1, $2, 'PRESENTATION', $3, $4, $5, $6, $7, $8)
+      RETURNING id`,
+      [
+        request.credential_id,
+        request.verifier_id,
+        verificationStatus,
+        signatureStatus,
+        integrityStatus,
+        expirationStatus,
+        revocationStatus,
+        failureReason,
+      ]
+    );
+    const verificationId = logRes.rows[0].id;
+
+    if (failureCategory) {
+      await client.query(
+        `INSERT INTO failed_verification_logs (
+          verification_log_id, credential_id, verifier_id, failure_reason, failure_category, diagnostic_info
+        ) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          verificationId,
+          request.credential_id,
+          request.verifier_id,
+          failureReason,
+          failureCategory,
+          JSON.stringify({ externalProofRecordId: request.proof_record_id }),
+        ]
+      );
+    }
+
+    await client.query(
+      `UPDATE ids_verification_requests
+       SET verification_log_id = $2
+       WHERE id = $1`,
+      [id, verificationId]
+    );
+    return {
+      request: {
+        ...request,
+        request_status: requestStatus,
+        verified,
+        issuer_trusted: issuerTrusted,
+        verification_status: verificationStatus,
+        integrity_status: integrityStatus,
+        expiration_status: expirationStatus,
+        revocation_status: revocationStatus,
+        failure_reason: failureReason,
+      },
+      verificationId,
+      verificationStatus,
+      alreadyFinalized: false,
+    };
+  });
+}
+
+async function deleteVerificationForVerifier(id, verifierId) {
+  return withTransaction(async (client) => {
+    await client.query('SAVEPOINT try_hard_delete_verification');
+    try {
+      const hardRes = await client.query(
+        `DELETE FROM verification_logs
+         WHERE id = $1 AND verifier_id = $2 AND hidden_by_verifier_at IS NULL
+         RETURNING id`,
+        [id, verifierId]
+      );
+      await client.query('RELEASE SAVEPOINT try_hard_delete_verification');
+      if (hardRes.rows.length === 0) return null;
+      return { ...hardRes.rows[0], deletedMode: 'HARD' };
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT try_hard_delete_verification');
+      await client.query('RELEASE SAVEPOINT try_hard_delete_verification');
+      if (!['23503', '23001', 'P0001'].includes(error.code)) throw error;
+      const hideRes = await client.query(
+        `UPDATE verification_logs
+         SET hidden_by_verifier_at = (NOW() AT TIME ZONE 'UTC')
+         WHERE id = $1 AND verifier_id = $2 AND hidden_by_verifier_at IS NULL
+         RETURNING id`,
+        [id, verifierId]
+      );
+      if (hideRes.rows.length === 0) return null;
+      return { ...hideRes.rows[0], deletedMode: 'HIDDEN' };
+    }
+  });
+}
+
 module.exports = {
   recordVerificationAttempt,
   listVerificationLogs,
   findVerificationById,
+  deleteVerificationForVerifier,
+  deleteVerificationForAdmin,
+  hideFailedVerificationLog,
   listFailedVerifications,
   findFailedVerificationById,
+  createIdsVerificationRequest,
+  findIdsVerificationRequest,
+  updateIdsVerificationRequestStatus,
+  finalizeIdsVerificationRequest,
 };

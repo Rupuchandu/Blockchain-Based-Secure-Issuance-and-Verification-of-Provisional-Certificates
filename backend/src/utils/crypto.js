@@ -38,6 +38,22 @@ function generateSecureToken(byteLength = 32) {
   return crypto.randomBytes(byteLength).toString('base64url');
 }
 
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+function generateUniqueDid() {
+  const bytes = crypto.randomBytes(16);
+  let value = BigInt(`0x${bytes.toString('hex')}`);
+  let encoded = '';
+  while (value > 0n) {
+    encoded = BASE58_ALPHABET[Number(value % 58n)] + encoded;
+    value /= 58n;
+  }
+  while (encoded.length < 22) {
+    encoded = BASE58_ALPHABET[bytes[encoded.length % bytes.length] % 58] + encoded;
+  }
+  return `did:indy:bcovrin:test:${encoded.slice(0, 22)}`;
+}
+
 /**
  * Extracts the exact canonical fields hashed for credential integrity verification.
  * Any modification to any of these fields will alter the SHA-256 hash.
@@ -74,12 +90,44 @@ function timingSafeEqualHex(a, b) {
   return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
+const SCRYPT_KEYLEN = 64;
+const SCRYPT_COST = 16384;
+
+function hashPassword(password) {
+  if (typeof password !== 'string' || password.length < 1) {
+    throw new Error('Password must be a non-empty string.');
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, SCRYPT_KEYLEN, { N: SCRYPT_COST }).toString('hex');
+  return `scrypt:${SCRYPT_COST}:${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (typeof password !== 'string' || typeof storedHash !== 'string' || !storedHash.startsWith('scrypt:')) {
+    return false;
+  }
+  const parts = storedHash.split(':');
+  if (parts.length !== 4) return false;
+  const [, costStr, salt, expectedHex] = parts;
+  const cost = Number(costStr);
+  if (!Number.isInteger(cost) || cost <= 0 || !salt || !expectedHex) return false;
+  try {
+    const derivedHex = crypto.scryptSync(password, salt, SCRYPT_KEYLEN, { N: cost }).toString('hex');
+    return timingSafeEqualHex(derivedHex, expectedHex);
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   canonicalize,
   canonicalStringify,
   sha256Hex,
   generateSecureToken,
+  generateUniqueDid,
   buildCanonicalCredentialPayload,
   hashCredentialClaims,
   timingSafeEqualHex,
+  hashPassword,
+  verifyPassword,
 };

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import jsQR from 'jsqr';
+import QRCode from 'qrcode';
 import { api } from '../../services/api';
 import { AlertBanner } from '../../components/common/Toast';
 import { StatusBadge } from '../../components/common/StatusBadge';
@@ -15,6 +16,17 @@ const DEFAULT_STEPS = [
   { key: 'checking_revocation', label: 'Checking revocation status', status: 'pending' },
 ];
 
+async function applyVerificationOutcome(data, setResult, setProofRequest, setProofQr) {
+  if (!data.walletProofRequest) {
+    setResult(data);
+    return;
+  }
+  setResult(null);
+  setProofRequest(data.walletProofRequest);
+  const qr = await QRCode.toDataURL(data.walletProofRequest.shortUrl, { width: 240, margin: 1 });
+  setProofQr(qr);
+}
+
 export function VerifierVerifyPage({ defaultTab = 'qr' }) {
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState(defaultTab);
@@ -25,6 +37,8 @@ export function VerifierVerifyPage({ defaultTab = 'qr' }) {
   const [cameraError, setCameraError] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [result, setResult] = useState(null);
+  const [proofRequest, setProofRequest] = useState(null);
+  const [proofQr, setProofQr] = useState('');
   const [error, setError] = useState('');
 
   const videoRef = useRef(null);
@@ -46,9 +60,12 @@ export function VerifierVerifyPage({ defaultTab = 'qr' }) {
   const executeQrVerification = useCallback(async (payloadValue) => {
     setVerifying(true);
     setError('');
+    setResult(null);
+    setProofRequest(null);
+    setProofQr('');
     try {
       const res = await api.post('/verification/qr', { qrPayload: payloadValue });
-      setResult(res.data);
+      await applyVerificationOutcome(res.data, setResult, setProofRequest, setProofQr);
     } catch (err) {
       setError(err.message || 'Verification failed.');
     } finally {
@@ -68,9 +85,12 @@ export function VerifierVerifyPage({ defaultTab = 'qr' }) {
     }
     setVerifying(true);
     setError('');
+    setResult(null);
+    setProofRequest(null);
+    setProofQr('');
     try {
       const res = await api.post('/verification/link', { token });
-      setResult(res.data);
+      await applyVerificationOutcome(res.data, setResult, setProofRequest, setProofQr);
     } catch (err) {
       setError(err.message || 'Deep link verification failed.');
     } finally {
@@ -162,17 +182,105 @@ export function VerifierVerifyPage({ defaultTab = 'qr' }) {
     e.preventDefault();
     setVerifying(true);
     setError('');
+    setResult(null);
+    setProofRequest(null);
+    setProofQr('');
     try {
-      const res = await api.post('/verification/presentation', {
+      const res = await api.post('/verification/proof-requests', {
         credentialIdentifier: credentialIdInput.trim(),
       });
-      setResult(res.data);
+      if (res.data.completed) {
+        setResult(res.data.result);
+      } else {
+        setProofRequest(res.data.request);
+        const qr = await QRCode.toDataURL(res.data.request.shortUrl, { width: 240, margin: 1 });
+        setProofQr(qr);
+      }
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Unable to create the e-IDStack wallet proof request.');
     } finally {
       setVerifying(false);
     }
   };
+
+  useEffect(() => {
+    if (!proofRequest?.id || ['VALID', 'INVALID', 'EXPIRED'].includes(proofRequest.status)) return undefined;
+
+    let active = true;
+    let timer;
+    const pollStatus = async () => {
+      try {
+        const res = await api.get(`/verification/proof-requests/${proofRequest.id}/status`);
+        if (!active) return;
+        const status = res.data.status;
+        setProofRequest((current) => ({ ...current, ...res.data }));
+        if (status === 'VALID' || status === 'INVALID') {
+          const isValid = status === 'VALID' && res.data.verified === true && res.data.issuerTrusted === true;
+          const verificationStatus =
+            res.data.verificationStatus ||
+            (isValid
+              ? 'VALID'
+              : res.data.issuerTrusted === false
+              ? 'INVALID_UNTRUSTED_ISSUER'
+              : 'INVALID_INVALID_PROOF');
+          setResult({
+            verificationStatus,
+            signatureStatus: res.data.verified === true ? 'VALID' : 'INVALID',
+            integrityStatus: res.data.integrityStatus || 'UNCHECKED',
+            expirationStatus: res.data.expirationStatus || 'UNCHECKED',
+            revocationStatus: res.data.revocationStatus || 'UNSUPPORTED',
+            failureReason:
+              res.data.failureReason ||
+              (isValid
+                ? null
+                : res.data.issuerTrusted === false
+                ? 'The presented credential was not issued by a trusted issuer.'
+                : 'The presented credential proof did not verify.'),
+            verifiedAt: new Date().toISOString(),
+            credential: res.data.credential || null,
+            steps: [
+              { key: 'resolving_credential', label: 'Resolving credential', status: 'done' },
+              {
+                key: 'checking_issuer',
+                label: 'Checking issuer identity',
+                status: res.data.issuerTrusted === true ? 'done' : 'failed',
+              },
+              {
+                key: 'validating_proof',
+                label: 'Validating cryptographic proof',
+                status: res.data.verified === true ? 'done' : 'failed',
+              },
+              {
+                key: 'checking_integrity',
+                label: 'Checking credential integrity',
+                status: res.data.integrityStatus === 'VALID' ? 'done' : 'failed',
+              },
+              {
+                key: 'checking_expiration',
+                label: 'Checking expiration',
+                status: res.data.expirationStatus === 'EXPIRED' ? 'failed' : 'done',
+              },
+              {
+                key: 'checking_revocation',
+                label: 'Checking revocation status',
+                status: res.data.revocationStatus === 'REVOKED' ? 'failed' : 'unsupported',
+              },
+            ],
+          });
+          return;
+        }
+        if (status !== 'EXPIRED') timer = setTimeout(pollStatus, 3000);
+      } catch (err) {
+        if (active) setError(err.message || 'Unable to retrieve the e-IDStack proof status.');
+      }
+    };
+
+    timer = setTimeout(pollStatus, 1800);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [proofRequest?.id, proofRequest?.status]);
 
   const steps = result?.steps || DEFAULT_STEPS;
   const resultTone = !result
@@ -184,7 +292,10 @@ export function VerifierVerifyPage({ defaultTab = 'qr' }) {
     : {
         bg: 'bg-[#FFE6DF] border-[#FF6B4A]',
         text: 'text-[#C2401F]',
-        title: result.verificationStatus.replace(/_/g, ' '),
+        title:
+          result.verificationStatus === 'INVALID_INVALID_PROOF'
+            ? 'Invalid Proof'
+            : result.verificationStatus.replace(/_/g, ' '),
       };
 
   return (
@@ -323,6 +434,22 @@ export function VerifierVerifyPage({ defaultTab = 'qr' }) {
                 {verifying ? 'Verifying Credential...' : 'Verify Credential Presentation'}
               </button>
             </form>
+          )}
+
+          {proofRequest && (
+            <div className="flex items-center gap-4 rounded-[16px] border border-[#D6E5E0] bg-white p-4">
+              {proofQr && <img src={proofQr} alt="e-IDStack wallet proof request QR" className="h-32 w-32" />}
+              <div className="space-y-1 text-sm">
+                <p className="font-bold text-[#0D2B2C]">Scan with the credential holder's wallet</p>
+                <p className="text-[#5F7A78]">
+                  The result is accepted only when e-IDStack reports both a valid proof and a trusted issuer.
+                </p>
+                <p className="font-semibold text-[#0B7A60]">Status: {proofRequest.status}</p>
+                <p className="text-xs text-[#5F7A78]">
+                  Expires {new Date(proofRequest.expiresAt).toLocaleTimeString()}
+                </p>
+              </div>
+            </div>
           )}
         </div>
 

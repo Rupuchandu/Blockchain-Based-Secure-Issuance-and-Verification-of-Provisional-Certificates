@@ -3,9 +3,9 @@ import { api, getApiBaseUrl } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
-import { Modal } from '../../components/common/Modal';
+import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
-import { IconDownload } from '../../components/common/Icons';
+import { IconDownload, IconTrash } from '../../components/common/Icons';
 
 export function AdminVerificationLogsPage() {
   const [data, setData] = useState({ items: [], total: 0, page: 1, limit: 15 });
@@ -15,6 +15,9 @@ export function AdminVerificationLogsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -36,6 +39,28 @@ export function AdminVerificationLogsPage() {
     loadLogs();
   }, [loadLogs]);
 
+  const handleDeleteLog = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/logs/verification/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      setData((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess('Verification log deleted.');
+      setDeleteTarget(null);
+      await loadLogs();
+    } catch (err) {
+      setError(err.message || 'Unable to delete verification log.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
@@ -44,6 +69,7 @@ export function AdminVerificationLogsPage() {
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <div className="card-surface overflow-hidden">
         <div className="p-5 border-b border-[#D6E5E0] flex flex-wrap gap-3">
@@ -116,9 +142,35 @@ export function AdminVerificationLogsPage() {
               label: 'Timestamp (UTC)',
               render: (r) => new Date(r.verified_at).toLocaleString(),
             },
+            {
+              key: 'actions',
+              label: 'Actions',
+              render: (r) => (
+                <button
+                  type="button"
+                  title="Delete log"
+                  aria-label={`Delete verification log ${r.credential_identifier || r.id}`}
+                  onClick={() => setDeleteTarget(r)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
+            },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteLog}
+        loading={busy}
+        danger
+        title="Delete Verification Log"
+        message={`Delete this verification log for ${deleteTarget?.credential_identifier || 'UNRESOLVED'}? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }
@@ -133,7 +185,11 @@ export function AdminFailedVerificationsPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [repeatedAlert, setRepeatedAlert] = useState('');
   const [selected, setSelected] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const loadFailures = useCallback(async () => {
     setLoading(true);
@@ -147,6 +203,15 @@ export function AdminFailedVerificationsPage() {
 
       const res = await api.get(`/logs/failed-verifications?${params}`);
       setData(res.data);
+      const repeated = res.data.repeatedFailures || [];
+      if (repeated.length > 0) {
+        const summary = repeated
+          .map((rf) => `${rf.credential_identifier}: ${rf.attempt_count} failed attempts`)
+          .join(' • ');
+        setRepeatedAlert(`Repeated failure alert (last 7 days): ${summary}`);
+      } else {
+        setRepeatedAlert('');
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -166,6 +231,28 @@ export function AdminFailedVerificationsPage() {
     return `${getApiBaseUrl()}/logs/failed-verifications/export?${params}`;
   })();
 
+  const handleDeleteFailure = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/logs/failed-verifications/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      setData((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess('Failed verification entry deleted.');
+      setDeleteTarget(null);
+      await loadFailures();
+    } catch (err) {
+      setError(err.message || 'Unable to delete failed verification entry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
@@ -182,23 +269,14 @@ export function AdminFailedVerificationsPage() {
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
-
-      {data.repeatedFailures?.length > 0 && (
-        <div className="bg-[#FFE6DF] border border-[#FF6B4A]/40 rounded-[22px] p-5">
-          <h3 className="font-display text-sm font-bold text-[#C2401F] mb-2.5">
-            Repeated Failure Alerts (Last 7 Days)
-          </h3>
-          <div className="flex flex-wrap gap-2.5">
-            {data.repeatedFailures.map((rf) => (
-              <span
-                key={rf.credential_identifier}
-                className="px-3 py-1 rounded-full bg-white border border-[#FF6B4A]/35 text-xs font-semibold text-[#0D2B2C]"
-              >
-                {rf.credential_identifier}: {rf.attempt_count} failed attempts
-              </span>
-            ))}
-          </div>
-        </div>
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
+      {repeatedAlert && (
+        <AlertBanner
+          type="warning"
+          message={repeatedAlert}
+          duration={5000}
+          onDismiss={() => setRepeatedAlert('')}
+        />
       )}
 
       <div className="card-surface overflow-hidden">
@@ -296,20 +374,42 @@ export function AdminFailedVerificationsPage() {
             },
             {
               key: 'actions',
-              label: 'Inspect',
+              label: 'Actions',
               render: (r) => (
-                <button
-                  type="button"
-                  onClick={() => setSelected(r)}
-                  className="text-xs font-bold text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
-                >
-                  Inspect
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelected(r)}
+                    className="text-xs font-bold text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
+                  >
+                    Inspect
+                  </button>
+                  <button
+                    type="button"
+                    title="Delete entry"
+                    aria-label={`Delete failed verification ${r.credential_identifier || r.id}`}
+                    onClick={() => setDeleteTarget(r)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
+                </div>
               ),
             },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteFailure}
+        loading={busy}
+        danger
+        title="Delete Failed Verification Entry"
+        message={`Delete this failed verification entry for ${deleteTarget?.credential_identifier || 'UNRESOLVED'}? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
 
       <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title="Failed Verification Diagnostic Detail">
         {selected && (

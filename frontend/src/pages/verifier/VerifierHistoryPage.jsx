@@ -4,7 +4,9 @@ import { api } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
+import { ConfirmDialog } from '../../components/common/Modal';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
+import { IconTrash } from '../../components/common/Icons';
 
 export function VerifierHistoryPage() {
   const [searchParams] = useSearchParams();
@@ -14,6 +16,9 @@ export function VerifierHistoryPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -34,6 +39,28 @@ export function VerifierHistoryPage() {
     load();
   }, [load]);
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/verification/history/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      setData((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess('Verification history entry deleted.');
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      setError(err.message || 'Unable to delete verification entry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
@@ -42,6 +69,7 @@ export function VerifierHistoryPage() {
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <div className="card-surface overflow-hidden">
         <div className="p-5 border-b border-[#D6E5E0] flex flex-wrap gap-3">
@@ -101,9 +129,35 @@ export function VerifierHistoryPage() {
               label: 'Timestamp (UTC)',
               render: (r) => new Date(r.verified_at).toLocaleString(),
             },
+            {
+              key: 'actions',
+              label: 'Actions',
+              render: (r) => (
+                <button
+                  type="button"
+                  title="Delete entry"
+                  aria-label={`Delete verification ${r.credential_identifier || r.id}`}
+                  onClick={() => setDeleteTarget(r)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
+            },
           ]}
         />
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={busy}
+        danger
+        title="Delete Verification Entry"
+        message={`Delete this verification record for ${deleteTarget?.credential_identifier || 'UNRESOLVED'}? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 const express = require('express');
+const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
@@ -58,6 +59,15 @@ const apiLimiter = rateLimit({
 });
 
 app.use('/api/v1', apiLimiter);
+app.use(
+  '/api/v1/template-assets',
+  express.static(path.resolve(__dirname, '../storage/certificate-templates'), {
+    dotfiles: 'deny',
+    fallthrough: false,
+    index: false,
+    setHeaders: (res) => res.setHeader('Cache-Control', 'public, max-age=3600'),
+  })
+);
 
 app.use('/api/v1/health', healthRoutes);
 app.use('/api/v1/auth', authRoutes);

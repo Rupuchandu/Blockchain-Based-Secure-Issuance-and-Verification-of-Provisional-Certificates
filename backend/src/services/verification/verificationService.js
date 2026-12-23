@@ -1,5 +1,6 @@
 const { sha256Hex, hashCredentialClaims } = require('../../utils/crypto');
-const { ServiceUnavailableError } = require('../../utils/errors');
+const { ServiceUnavailableError, BadRequestError, ForbiddenError, NotFoundError } = require('../../utils/errors');
+const { env } = require('../../config/env');
 const credentialRepo = require('../../repositories/credentialRepository');
 const shareRepo = require('../../repositories/shareRepository');
 const verificationRepo = require('../../repositories/verificationRepository');
@@ -15,6 +16,45 @@ function buildSteps(stepsState) {
     { key: 'checking_expiration', label: 'Checking expiration', status: stepsState.expiration || 'pending' },
     { key: 'checking_revocation', label: 'Checking revocation status', status: stepsState.revocation || 'pending' },
   ];
+}
+
+function getRevealedAttribute(attributes, name) {
+  const entry = Array.isArray(attributes)
+    ? attributes.find((item) => item?.name === name)
+    : attributes?.[name];
+  if (entry === undefined || entry === null) return null;
+  const value = typeof entry === 'object'
+    ? entry.raw ?? entry.value ?? entry.revealedValue
+    : entry;
+  return value === undefined || value === null ? null : String(value);
+}
+
+function matchesIssuedCredential(credential, revealedAttributes) {
+  if (!credential || !revealedAttributes || typeof revealedAttributes !== 'object') return false;
+  const claims = credential.credential_claims || {};
+  const computedHash = hashCredentialClaims({
+    ...claims,
+    credentialIdentifier: credential.credential_identifier,
+    issuerDid: credential.issuer_did,
+    holderDid: credential.holder_did || claims.holderDid,
+    schemaReference: credential.schema_reference,
+    credentialDefinitionReference: credential.credential_definition_reference,
+    issuedAt: credential.issued_at,
+    expiresAt: credential.expires_at,
+  });
+  if (computedHash !== credential.credential_hash) return false;
+
+  const expected = {
+    credentialIdentifier: credential.credential_identifier,
+    studentName: claims.studentName || credential.holder_name,
+    rollNumber: claims.rollNumber,
+    degree: claims.degree,
+    institutionName: claims.institutionName || credential.institution_name,
+  };
+  return Object.entries(expected).every(([name, value]) => {
+    const revealed = getRevealedAttribute(revealedAttributes, name);
+    return value !== undefined && value !== null && revealed === String(value);
+  });
 }
 
 async function recordAndBuildResponse({
@@ -286,6 +326,23 @@ async function runCryptographicVerification({ credential, verifierId, verificati
   });
 }
 
+async function verifyCredentialWithConfiguredService({ credential, verifierId, verificationMethod }) {
+  if (idsService.getCapabilities().simulated) {
+    return runCryptographicVerification({ credential, verifierId, verificationMethod });
+  }
+  const proofRequest = await createIdsWalletProofRequest({
+    credentialIdentifier: credential.credential_identifier,
+    verifierId,
+  });
+  if (proofRequest.completed) return proofRequest.result;
+  return {
+    verificationStatus: 'PROOF_PENDING',
+    walletProofRequest: proofRequest.request,
+    simulated: false,
+    steps: buildSteps({ resolving: 'done', issuer: 'pending', proof: 'pending' }),
+  };
+}
+
 async function verifyBySharingToken({ token, verifierId, verificationMethod }) {
   if (!token || typeof token !== 'string') {
     return recordAndBuildResponse({
@@ -336,7 +393,7 @@ async function verifyBySharingToken({ token, verifierId, verificationMethod }) {
   }
 
   const credential = await credentialRepo.findCredentialById(share.credential_id);
-  return runCryptographicVerification({ credential, verifierId, verificationMethod });
+  return verifyCredentialWithConfiguredService({ credential, verifierId, verificationMethod });
 }
 
 async function verifyByQr({ qrPayload, verifierId }) {
@@ -379,7 +436,14 @@ async function verifyByQr({ qrPayload, verifierId }) {
 
   if (credentialIdentifier) {
     const credential = await credentialRepo.findCredentialByIdentifier(credentialIdentifier);
-    return runCryptographicVerification({ credential, verifierId, verificationMethod: 'QR_CODE' });
+    if (!credential) {
+      return runCryptographicVerification({ credential, verifierId, verificationMethod: 'QR_CODE' });
+    }
+    return verifyCredentialWithConfiguredService({
+      credential,
+      verifierId,
+      verificationMethod: 'QR_CODE',
+    });
   }
 
   return recordAndBuildResponse({
@@ -398,6 +462,13 @@ async function verifyByQr({ qrPayload, verifierId }) {
 
 async function verifyByPresentation({ credentialIdentifier, presentedProof = null, claimsOverride = null, verifierId }) {
   const credential = await credentialRepo.findCredentialByIdentifier(credentialIdentifier);
+  if (credential && !idsService.getCapabilities().simulated) {
+    return verifyCredentialWithConfiguredService({
+      credential,
+      verifierId,
+      verificationMethod: 'PRESENTATION',
+    });
+  }
   return runCryptographicVerification({
     credential,
     verifierId,
@@ -407,8 +478,249 @@ async function verifyByPresentation({ credentialIdentifier, presentedProof = nul
   });
 }
 
+async function createIdsWalletProofRequest({ credentialIdentifier, verifierId }) {
+  const credential = await credentialRepo.findCredentialByIdentifier(credentialIdentifier);
+  if (!credential) {
+    throw new NotFoundError('Credential could not be located in the registry.');
+  }
+
+  if (idsService.getCapabilities().simulated) {
+    const result = await runCryptographicVerification({
+      credential,
+      verifierId,
+      verificationMethod: 'PRESENTATION',
+    });
+    return { completed: true, result };
+  }
+
+  const credentialDefinitionId =
+    credential.credential_definition_reference || env.idsCredentialDefinitionId;
+  if (!credentialDefinitionId || credentialDefinitionId === 'pending') {
+    throw new BadRequestError(
+      'This credential has no e-IDStack credential definition. Configure IDS_CREDENTIAL_DEFINITION_ID and issue it again.',
+      [],
+      'IDS_CREDENTIAL_PROFILE_NOT_CONFIGURED'
+    );
+  }
+
+  const proofRequest = await idsService.createVerificationProofRequest({
+    credentialDefinitionId,
+    attributes: [
+      { name: 'credentialIdentifier' },
+      { name: 'studentName' },
+      { name: 'rollNumber' },
+      { name: 'degree' },
+      { name: 'institutionName' },
+    ],
+    comment: `Verify provisional certificate ${credentialIdentifier}`,
+  });
+  const proofRecordId = proofRequest.proofRecordId || proofRequest.id;
+  const shortUrl = proofRequest.shortUrl;
+  if (!proofRecordId || !shortUrl) {
+    throw new ServiceUnavailableError(
+      'e-IDStack did not return a proof record ID and wallet URL.',
+      'IDS_INVALID_PROOF_REQUEST_RESPONSE'
+    );
+  }
+
+  const expiresAt = proofRequest.expiresAt
+    ? new Date(proofRequest.expiresAt)
+    : new Date(Date.now() + env.challengeExpiryMinutes * 60 * 1000);
+  const request = await verificationRepo.createIdsVerificationRequest({
+    credentialId: credential.id,
+    verifierId,
+    proofRecordId,
+    shortUrl,
+    expiresAt,
+  });
+
+  return {
+    completed: false,
+    request: {
+      id: request.id,
+      shortUrl: request.short_url,
+      expiresAt: request.expires_at,
+      status: request.request_status,
+    },
+  };
+}
+
+async function pollIdsWalletProofRequest({ requestId, verifierId, isAdmin = false }) {
+  const request = await verificationRepo.findIdsVerificationRequest(requestId);
+  if (!request) {
+    throw new NotFoundError('Wallet proof request not found.');
+  }
+  if (!isAdmin && request.verifier_id !== verifierId) {
+    throw new ForbiddenError('You can only check proof requests created by your account.');
+  }
+  if (request.verification_log_id) {
+    const existingCred =
+      request.request_status === 'VALID' && request.credential_id
+        ? await credentialRepo.findCredentialById(request.credential_id)
+        : null;
+    const existingClaims = existingCred?.credential_claims || {};
+    return {
+      status: request.request_status,
+      verified: request.verified,
+      issuerTrusted: request.issuer_trusted,
+      verificationStatus: request.verification_status,
+      failureReason: request.failure_reason,
+      integrityStatus: request.integrity_status,
+      expirationStatus: request.expiration_status,
+      revocationStatus: request.revocation_status,
+      verificationId: request.verification_log_id,
+      credentialIdentifier: request.credential_identifier,
+      credential: existingCred
+        ? {
+            credentialIdentifier: existingCred.credential_identifier,
+            studentName: existingClaims.studentName || existingCred.holder_name,
+            institutionName: existingClaims.institutionName || existingCred.institution_name,
+            degree: existingClaims.degree,
+            branch: existingClaims.branch,
+            issuedAt: existingCred.issued_at,
+            expiresAt: existingCred.expires_at,
+            issuerDid: existingCred.issuer_did,
+            schemaReference: existingCred.schema_reference,
+          }
+        : null,
+    };
+  }
+  if (new Date(request.expires_at).getTime() <= Date.now()) {
+    return { status: 'EXPIRED', verified: false, issuerTrusted: false };
+  }
+
+  const statusResult = await idsService.getVerificationProofStatus(request.proof_record_id);
+  const externalStatus = String(
+    statusResult.status || statusResult.state || statusResult.proofRecord?.state || 'pending'
+  ).toLowerCase();
+  const isComplete = ['done', 'completed', 'verified'].includes(externalStatus);
+  const isRejected = ['abandoned', 'rejected', 'failed', 'error'].includes(externalStatus);
+
+  if (!isComplete && !isRejected) {
+    await verificationRepo.updateIdsVerificationRequestStatus(request.id, externalStatus.toUpperCase().slice(0, 32));
+    return { status: externalStatus.toUpperCase(), verified: false, issuerTrusted: false };
+  }
+
+  const verified =
+    isComplete &&
+    (statusResult.verified === true || statusResult.cryptographicallyValid === true);
+  const issuerTrusted =
+    isComplete &&
+    (statusResult.issuerTrusted === true || statusResult.trust?.issuerTrusted === true);
+  const credential = request.credential_id
+    ? await credentialRepo.findCredentialById(request.credential_id)
+    : null;
+  const revealedAttributes =
+    statusResult.revealedAttributes ||
+    statusResult.proof?.revealedAttributes ||
+    statusResult.presentation?.revealedAttributes;
+  const claimsMatch = verified && matchesIssuedCredential(credential, revealedAttributes);
+  const isExpired = Boolean(
+    credential &&
+      (credential.credential_status === 'EXPIRED' ||
+        (credential.expires_at && new Date(credential.expires_at).getTime() <= Date.now()))
+  );
+  const isRevoked = credential?.credential_status === 'REVOKED';
+  const isValid =
+    verified && issuerTrusted && claimsMatch && !isExpired && !isRevoked;
+  let verificationStatus = 'VALID';
+  let failureReason = null;
+  let failureCategory = null;
+  if (!verified) {
+    verificationStatus = 'INVALID_INVALID_PROOF';
+    failureReason = 'The presented credential proof did not verify.';
+    failureCategory = 'INVALID_PROOF';
+  } else if (!issuerTrusted) {
+    verificationStatus = 'INVALID_UNTRUSTED_ISSUER';
+    failureReason = 'The presented credential was not issued by a trusted issuer.';
+    failureCategory = 'UNTRUSTED_ISSUER';
+  } else if (!claimsMatch) {
+    verificationStatus = 'INVALID_TAMPERED';
+    failureReason = 'The presented credential claims do not match the issued registry record.';
+    failureCategory = 'TAMPERED_CREDENTIAL';
+  } else if (isExpired) {
+    verificationStatus = 'INVALID_EXPIRED';
+    failureReason = 'Credential validity period has expired.';
+    failureCategory = 'EXPIRED_CREDENTIAL';
+  } else if (isRevoked) {
+    verificationStatus = 'INVALID_REVOKED';
+    failureReason = 'Credential has been revoked by the issuing institution.';
+    failureCategory = 'REVOKED_CREDENTIAL';
+  }
+  const finalized = await verificationRepo.finalizeIdsVerificationRequest({
+    id: request.id,
+    requestStatus: isValid ? 'VALID' : 'INVALID',
+    verified,
+    issuerTrusted,
+    verificationStatus,
+    signatureStatus: verified ? 'VALID' : 'INVALID',
+    integrityStatus: claimsMatch ? 'VALID' : 'INVALID',
+    expirationStatus: isExpired ? 'EXPIRED' : 'VALID',
+    revocationStatus: isRevoked ? 'REVOKED' : 'UNSUPPORTED',
+    failureReason,
+    failureCategory,
+  });
+  if (finalized.alreadyFinalized) {
+    return {
+      status: finalized.request.request_status,
+      verified: finalized.request.verified,
+      issuerTrusted: finalized.request.issuer_trusted,
+      verificationStatus: finalized.request.verification_status,
+      failureReason: finalized.request.failure_reason,
+      integrityStatus: finalized.request.integrity_status,
+      expirationStatus: finalized.request.expiration_status,
+      revocationStatus: finalized.request.revocation_status,
+      verificationId: finalized.verificationId,
+      credentialIdentifier: finalized.request.credential_identifier,
+    };
+  }
+
+  await auditRepo.logEvent({
+    userId: verifierId,
+    action: isValid ? 'CREDENTIAL_VERIFIED_VALID' : 'CREDENTIAL_VERIFIED_FAILED',
+    resourceType: 'VERIFICATION',
+    resourceId: finalized.verificationId,
+    result: isValid ? 'SUCCESS' : 'FAILURE',
+    metadata: {
+      credentialIdentifier: request.credential_identifier,
+      verificationStatus,
+      source: 'e-IDStack proofStatus',
+    },
+  });
+
+  const claims = credential?.credential_claims || {};
+  return {
+    status: isValid ? 'VALID' : 'INVALID',
+    verificationStatus,
+    verified,
+    issuerTrusted,
+    failureReason,
+    integrityStatus: claimsMatch ? 'VALID' : 'INVALID',
+    expirationStatus: isExpired ? 'EXPIRED' : 'VALID',
+    revocationStatus: isRevoked ? 'REVOKED' : 'UNSUPPORTED',
+    verificationId: finalized.verificationId,
+    credentialIdentifier: request.credential_identifier,
+    credential:
+      isValid && credential
+        ? {
+            credentialIdentifier: credential.credential_identifier,
+            studentName: claims.studentName || credential.holder_name,
+            institutionName: claims.institutionName || credential.institution_name,
+            degree: claims.degree,
+            branch: claims.branch,
+            issuedAt: credential.issued_at,
+            expiresAt: credential.expires_at,
+            issuerDid: credential.issuer_did,
+            schemaReference: credential.schema_reference,
+          }
+        : null,
+  };
+}
+
 module.exports = {
   verifyByQr,
   verifyBySharingToken,
   verifyByPresentation,
+  createIdsWalletProofRequest,
+  pollIdsWalletProofRequest,
 };

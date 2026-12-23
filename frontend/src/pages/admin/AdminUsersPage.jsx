@@ -1,10 +1,96 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import Papa from 'papaparse';
 import { api } from '../../services/api';
 import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { AlertBanner } from '../../components/common/Toast';
 import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
+import { IconDownload, IconEdit, IconEye, IconEyeOff, IconTrash } from '../../components/common/Icons';
+import { createTemplateWorkbook } from '../../utils/spreadsheetTemplate';
+
+const HOLDER_FIELDS = [
+  { key: 'fullName', label: 'Full Name' },
+  { key: 'email', label: 'Email' },
+  { key: 'password', label: 'Password' },
+  { key: 'did', label: 'DID (Optional)' },
+  { key: 'rollNumber', label: 'Roll Number' },
+  { key: 'registrationNumber', label: 'Registration Number' },
+  { key: 'degree', label: 'Degree' },
+  { key: 'branch', label: 'Branch' },
+  { key: 'academicYear', label: 'Academic Year' },
+  { key: 'graduationYear', label: 'Graduation Year' },
+  { key: 'cgpa', label: 'CGPA' },
+];
+const STANDARD_FIELDS = [
+  { key: 'fullName', label: 'Full Name' },
+  { key: 'email', label: 'Email' },
+  { key: 'password', label: 'Password' },
+  { key: 'did', label: 'DID (Optional)' },
+];
+const NORMALIZED_FIELDS = {
+  fullname: 'fullName',
+  email: 'email',
+  password: 'password',
+  did: 'did',
+  didoptional: 'did',
+  rollnumber: 'rollNumber',
+  registrationnumber: 'registrationNumber',
+  degree: 'degree',
+  branch: 'branch',
+  academicyear: 'academicYear',
+  graduationyear: 'graduationYear',
+  cgpa: 'cgpa',
+};
+
+const EMPTY_NEW_USER = {
+  fullName: '',
+  email: '',
+  password: '',
+  did: '',
+  roleName: 'HOLDER',
+  rollNumber: '',
+  registrationNumber: '',
+  degree: 'Bachelor of Technology',
+  branch: 'Computer Science & Engineering',
+  academicYear: '2022-2026',
+  graduationYear: 2026,
+  cgpa: '8.50',
+};
+
+function parseBulkRows(rows, roleName) {
+  const stringKeys = new Set([
+    'fullName',
+    'email',
+    'password',
+    'did',
+    'rollNumber',
+    'registrationNumber',
+    'degree',
+    'branch',
+    'academicYear',
+  ]);
+  return rows.map((row) => {
+    const values = {};
+    for (const [label, value] of Object.entries(row)) {
+      const key = NORMALIZED_FIELDS[String(label).replace(/[^a-z]/gi, '').toLowerCase()];
+      if (!key) continue;
+      if (value === null || value === undefined) {
+        values[key] = '';
+      } else if (stringKeys.has(key)) {
+        values[key] = String(value).trim();
+      } else {
+        values[key] = typeof value === 'string' ? value.trim() : value;
+      }
+    }
+    if (roleName === 'HOLDER') {
+      const { rollNumber, registrationNumber, degree, branch, academicYear, graduationYear, cgpa, ...user } = values;
+      user.studentProfile = { rollNumber, registrationNumber, degree, branch, academicYear, graduationYear, cgpa };
+      return user;
+    }
+    return values;
+  });
+}
 
 export function AdminUsersPage() {
   const [usersData, setUsersData] = useState({ items: [], total: 0, page: 1, limit: 10 });
@@ -19,22 +105,22 @@ export function AdminUsersPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [newUser, setNewUser] = useState({
-    fullName: '',
-    email: '',
-    did: '',
-    roleName: 'HOLDER',
-    rollNumber: '',
-    registrationNumber: '',
-    degree: 'Bachelor of Technology',
-    branch: 'Computer Science & Engineering',
-    academicYear: '2022-2026',
-    graduationYear: 2026,
-    cgpa: '8.50',
-  });
+  const [newUser, setNewUser] = useState(EMPTY_NEW_USER);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({ fullName: '', email: '', did: '', password: '' });
+  const [showEditPassword, setShowEditPassword] = useState(false);
 
   const [roleModal, setRoleModal] = useState(null);
   const [statusModal, setStatusModal] = useState(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkRole, setBulkRole] = useState('');
+  const [bulkRows, setBulkRows] = useState([]);
+  const [bulkPreview, setBulkPreview] = useState(null);
+  const [bulkFileName, setBulkFileName] = useState('');
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -65,9 +151,10 @@ export function AdminUsersPage() {
     setError('');
     try {
       const payload = {
-        fullName: newUser.fullName,
-        email: newUser.email,
-        did: newUser.did || null,
+        fullName: newUser.fullName.trim(),
+        email: newUser.email.trim(),
+        password: newUser.password,
+        did: newUser.did.trim() || null,
         roleName: newUser.roleName,
       };
       if (newUser.roleName === 'HOLDER') {
@@ -81,25 +168,55 @@ export function AdminUsersPage() {
           cgpa: Number(newUser.cgpa),
         };
       }
-      await api.post('/users', payload);
+      const created = await api.post('/users', payload);
       setCreateOpen(false);
-      setSuccess('Authorized user enrolled successfully.');
-      setNewUser({
-        fullName: '',
-        email: '',
-        did: '',
-        roleName: 'HOLDER',
-        rollNumber: '',
-        registrationNumber: '',
-        degree: 'Bachelor of Technology',
-        branch: 'Computer Science & Engineering',
-        academicYear: '2022-2026',
-        graduationYear: 2026,
-        cgpa: '8.50',
-      });
+      setShowNewPassword(false);
+      const assignedDid = created?.data?.user?.did;
+      setSuccess(
+        assignedDid
+          ? `Authorized user enrolled successfully. DID: ${assignedDid}`
+          : 'Authorized user enrolled successfully.'
+      );
+      setNewUser(EMPTY_NEW_USER);
       loadData();
     } catch (err) {
       setError(err.message || 'Failed to create user.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openEditModal = (u) => {
+    setEditTarget(u);
+    setEditForm({
+      fullName: u.full_name || '',
+      email: u.email || '',
+      did: u.did || '',
+      password: '',
+    });
+    setShowEditPassword(false);
+  };
+
+  const handleUpdateUser = async (e) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const payload = {
+        fullName: editForm.fullName.trim(),
+        email: editForm.email.trim(),
+        did: editForm.did.trim() || null,
+      };
+      if (editForm.password) {
+        payload.password = editForm.password;
+      }
+      await api.patch(`/users/${editTarget.id}`, payload);
+      setEditTarget(null);
+      setSuccess(`Updated account details for ${payload.fullName}.`);
+      loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to update user.');
     } finally {
       setSubmitting(false);
     }
@@ -135,19 +252,129 @@ export function AdminUsersPage() {
     }
   };
 
+  const resetBulkUpload = () => {
+    setBulkRole('');
+    setBulkRows([]);
+    setBulkPreview(null);
+    setBulkFileName('');
+    setBulkOpen(false);
+  };
+
+  const downloadBulkTemplate = () => {
+    const fields = bulkRole === 'HOLDER' ? HOLDER_FIELDS : STANDARD_FIELDS;
+    const workbook = createTemplateWorkbook(fields);
+    const url = URL.createObjectURL(new Blob([workbook], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${bulkRole.toLowerCase()}-users-template.xlsx`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  const handleBulkFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError('');
+    setBulkPreview(null);
+    setBulkRows([]);
+    setBulkFileName(file.name);
+    if (!/\.(xlsx|csv)$/i.test(file.name)) {
+      setError('Choose an Excel (.xlsx) or CSV file.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('The selected file must be 5 MB or smaller.');
+      return;
+    }
+    try {
+      let sourceRows;
+      if (/\.csv$/i.test(file.name)) {
+        const parsed = Papa.parse(await file.text(), { header: true, skipEmptyLines: 'greedy' });
+        if (parsed.errors.length) throw new Error(parsed.errors[0].message);
+        sourceRows = parsed.data;
+      } else {
+        const { readSheet } = await import('read-excel-file/browser');
+        const sheetRows = await readSheet(file);
+        const headers = sheetRows[0] || [];
+        sourceRows = sheetRows.slice(1)
+          .filter((row) => row.some((value) => value !== null && value !== undefined && value !== ''))
+          .map((row) => Object.fromEntries(headers.map((header, index) => [String(header ?? ''), row[index] ?? ''])));
+      }
+      if (sourceRows.length === 0) throw new Error('The selected file has no user rows.');
+      if (sourceRows.length > 500) throw new Error('Upload no more than 500 users at a time.');
+      const users = parseBulkRows(sourceRows, bulkRole);
+      setBulkRows(users);
+      const result = await api.post('/users/bulk/validate', { roleName: bulkRole, users });
+      setBulkPreview(result.data);
+    } catch (err) {
+      setError(err.message || 'Unable to read or validate the selected file.');
+    }
+  };
+
+  const handleBulkRegister = async () => {
+    setSubmitting(true);
+    setError('');
+    try {
+      const result = await api.post('/users/bulk', { roleName: bulkRole, users: bulkRows });
+      const { registered, duplicate, invalid } = result.data.counts;
+      setSuccess(`Bulk enrollment complete: ${registered} registered, ${duplicate} duplicates, ${invalid} invalid.`);
+      setBulkConfirmOpen(false);
+      resetBulkUpload();
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Bulk enrollment failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deleteTarget) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await api.delete(`/users/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const deletedName = deleteTarget.full_name;
+      setUsersData((prev) => ({
+        ...prev,
+        items: prev.items.filter((u) => u.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess(`User ${deletedName} was deleted.`);
+      setDeleteTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Unable to delete user.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
         title="Users & Role Management"
-        description="Enroll DIDs, assign strict RBAC roles, and control account status."
+        description="Enroll users with email and password (DID optional), assign RBAC roles, and manage accounts."
         actions={
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="pc-btn pc-btn-coral px-5 py-2.5 text-sm"
-          >
-            + Enroll User
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="pc-btn pc-btn-coral px-5 py-2.5 text-sm"
+            >
+              + Enroll User
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkOpen(true)}
+              className="pc-btn pc-btn-secondary px-5 py-2.5 text-sm"
+            >
+              Bulk Upload
+            </button>
+          </div>
         }
       />
 
@@ -233,10 +460,10 @@ export function AdminUsersPage() {
             },
             {
               key: 'did',
-              label: 'Enrolled DID',
+              label: 'DID (Optional)',
               render: (u) => (
                 <span className="font-mono text-xs text-[#5F7A78] break-all max-w-[200px] block">
-                  {u.did || 'Not Enrolled'}
+                  {u.did || '—'}
                 </span>
               ),
             },
@@ -265,24 +492,45 @@ export function AdminUsersPage() {
             {
               key: 'actions',
               label: 'Actions',
-              render: (u) =>
-                u.account_status === 'ACTIVE' ? (
+              render: (u) => (
+                <div className="flex items-center gap-3">
+                  {u.account_status === 'ACTIVE' ? (
+                    <button
+                      type="button"
+                      onClick={() => setStatusModal({ user: u, nextStatus: 'INACTIVE' })}
+                      className="text-xs font-bold text-[#C2401F] hover:underline"
+                    >
+                      Deactivate
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setStatusModal({ user: u, nextStatus: 'ACTIVE' })}
+                      className="text-xs font-bold text-[#0B7A60] hover:underline"
+                    >
+                      Activate
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setStatusModal({ user: u, nextStatus: 'INACTIVE' })}
-                    className="text-xs font-bold text-[#C2401F] hover:underline"
+                    title="Edit user / reset password"
+                    aria-label={`Edit ${u.full_name}`}
+                    onClick={() => openEditModal(u)}
+                    className="text-[#0D3B3D] hover:text-[#0B7A60] p-1 rounded-md"
                   >
-                    Deactivate
+                    <IconEdit className="w-4 h-4" />
                   </button>
-                ) : (
                   <button
                     type="button"
-                    onClick={() => setStatusModal({ user: u, nextStatus: 'ACTIVE' })}
-                    className="text-xs font-bold text-[#0B7A60] hover:underline"
+                    title="Delete user"
+                    aria-label={`Delete ${u.full_name}`}
+                    onClick={() => setDeleteTarget(u)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
                   >
-                    Activate
+                    <IconTrash className="w-4 h-4" />
                   </button>
-                ),
+                </div>
+              ),
             },
           ]}
         />
@@ -315,6 +563,29 @@ export function AdminUsersPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
+              <label className="block mb-1.5">Password</label>
+              <div className="relative">
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newUser.password}
+                  onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                  placeholder="Minimum 8 characters"
+                  className="pc-input w-full px-3.5 py-2 pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
+                >
+                  {showNewPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
               <label className="block mb-1.5">Assigned Role</label>
               <select
                 value={newUser.roleName}
@@ -327,15 +598,21 @@ export function AdminUsersPage() {
                 <option value="ADMIN">ADMIN</option>
               </select>
             </div>
-            <div>
-              <label className="block mb-1.5">Decentralized Identifier (DID)</label>
-              <input
-                value={newUser.did}
-                onChange={(e) => setNewUser({ ...newUser, did: e.target.value })}
-                placeholder="did:indy:bcovrin:test:..."
-                className="pc-input w-full px-3.5 py-2 font-mono"
-              />
-            </div>
+          </div>
+
+          <div>
+            <label className="block mb-1.5">
+              Decentralized Identifier (DID){' '}
+              <span className="text-xs font-normal text-[#5F7A78]">
+                (Optional — auto-generated if empty for Issuer/Holder/Verifier)
+              </span>
+            </label>
+            <input
+              value={newUser.did}
+              onChange={(e) => setNewUser({ ...newUser, did: e.target.value })}
+              placeholder="Leave blank to auto-generate unique DID"
+              className="pc-input w-full px-3.5 py-2 font-mono"
+            />
           </div>
 
           {newUser.roleName === 'HOLDER' && (
@@ -421,6 +698,181 @@ export function AdminUsersPage() {
         </form>
       </Modal>
 
+      {/* Edit User / Set Password Modal */}
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title={`Edit User — ${editTarget?.full_name || ''}`}
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleUpdateUser} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block mb-1.5">Full Name</label>
+              <input
+                required
+                value={editForm.fullName}
+                onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Email Address</label>
+              <input
+                type="email"
+                required
+                value={editForm.email}
+                onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block mb-1.5">
+              New Password <span className="text-xs font-normal text-[#5F7A78]">(Optional — leave blank to keep current)</span>
+            </label>
+            <div className="relative">
+              <input
+                type={showEditPassword ? 'text' : 'password'}
+                minLength={8}
+                autoComplete="new-password"
+                value={editForm.password}
+                onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
+                placeholder="Minimum 8 characters"
+                className="pc-input w-full px-3.5 py-2 pr-10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowEditPassword((prev) => !prev)}
+                aria-label={showEditPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
+              >
+                {showEditPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="block mb-1.5">
+              Decentralized Identifier (DID){' '}
+              <span className="text-xs font-normal text-[#5F7A78]">
+                (Optional — auto-generated if empty for Issuer/Holder/Verifier)
+              </span>
+            </label>
+            <input
+              value={editForm.did}
+              onChange={(e) => setEditForm({ ...editForm, did: e.target.value })}
+              placeholder="Leave blank to auto-generate unique DID"
+              className="pc-input w-full px-3.5 py-2 font-mono"
+            />
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="pc-btn pc-btn-secondary px-4 py-2 text-sm"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="pc-btn pc-btn-coral px-5 py-2 text-sm disabled:opacity-60"
+            >
+              {submitting ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={bulkOpen} onClose={resetBulkUpload} title="Bulk User Upload" maxWidth="max-w-3xl">
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="bulk-role" className="block mb-1.5">Select user role first</label>
+            <select
+              id="bulk-role"
+              value={bulkRole}
+              onChange={(event) => {
+                setBulkRole(event.target.value);
+                setBulkRows([]);
+                setBulkPreview(null);
+                setBulkFileName('');
+              }}
+              className="pc-input w-full px-3.5 py-2"
+            >
+              <option value="">Choose a role</option>
+              <option value="ADMIN">Admin</option>
+              <option value="ISSUER">Issuer</option>
+              <option value="HOLDER">Holder</option>
+              <option value="VERIFIER">Verifier</option>
+            </select>
+          </div>
+          {bulkRole && (
+            <>
+              <button
+                type="button"
+                onClick={downloadBulkTemplate}
+                className="pc-btn pc-btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm"
+              >
+                <IconDownload /> Download {bulkRole.toLowerCase()} template
+              </button>
+              <div>
+                <label htmlFor="bulk-file" className="block mb-1.5">Upload Excel (.xlsx) or CSV file</label>
+                <input
+                  id="bulk-file"
+                  key={bulkRole}
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={handleBulkFile}
+                  className="pc-input w-full px-3.5 py-2"
+                />
+                {bulkFileName && <p className="mt-1 text-xs text-[#5F7A78]">{bulkFileName}</p>}
+              </div>
+            </>
+          )}
+          {bulkPreview && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-3 text-center text-sm">
+                <p className="rounded-xl bg-[#DCF5EE] p-3 text-[#0B7A60]">Valid: {bulkPreview.counts.valid}</p>
+                <p className="rounded-xl bg-[#EEF5F2] p-3 text-[#5F7A78]">Duplicates: {bulkPreview.counts.duplicate}</p>
+                <p className="rounded-xl bg-[#FFE6DF] p-3 text-[#C2401F]">Invalid: {bulkPreview.counts.invalid}</p>
+              </div>
+              <div className="max-h-64 overflow-auto rounded-xl border border-[#D6E5E0]">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-[#EEF5F2]">
+                    <tr><th className="p-2">Row</th><th className="p-2">User</th><th className="p-2">Status / details</th></tr>
+                  </thead>
+                  <tbody>
+                    {bulkPreview.rows.map((row) => (
+                      <tr key={row.rowNumber} className="border-t border-[#D6E5E0]">
+                        <td className="p-2">{row.rowNumber}</td>
+                        <td className="p-2">{bulkRows[row.rowNumber - 2]?.fullName || bulkRows[row.rowNumber - 2]?.email || '—'}</td>
+                        <td className={`p-2 ${row.status === 'invalid' ? 'text-[#C2401F]' : row.status === 'duplicate' ? 'text-[#9A6B00]' : 'text-[#0B7A60]'}`}>
+                          {row.status}{row.errors?.length ? ` — ${row.errors.map((item) => typeof item === 'string' ? item : `${item.path ? `${item.path}: ` : ''}${item.message}`).join('; ')}` : ''}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={resetBulkUpload} className="pc-btn pc-btn-secondary px-4 py-2 text-sm">Cancel</button>
+            <button
+              type="button"
+              disabled={!bulkPreview?.counts.valid || submitting}
+              onClick={() => setBulkConfirmOpen(true)}
+              className="pc-btn pc-btn-coral px-5 py-2 text-sm disabled:opacity-60"
+            >
+              Register {bulkPreview?.counts.valid || 0} valid users
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(roleModal)}
         onClose={() => setRoleModal(null)}
@@ -433,6 +885,27 @@ export function AdminUsersPage() {
             : ''
         }
         confirmLabel="Update Role"
+      />
+
+      <ConfirmDialog
+        open={bulkConfirmOpen}
+        onClose={() => setBulkConfirmOpen(false)}
+        onConfirm={handleBulkRegister}
+        loading={submitting}
+        title="Confirm Bulk Enrollment"
+        message={`Register ${bulkPreview?.counts.valid || 0} valid ${bulkRole.toLowerCase()} records? Duplicate and invalid rows will be skipped.`}
+        confirmLabel="Register Users"
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteUser}
+        loading={submitting}
+        danger
+        title="Delete User"
+        message={`Delete ${deleteTarget?.full_name || 'this user'}? They will be removed from the system and will no longer be displayed.`}
+        confirmLabel="Delete"
       />
 
       <ConfirmDialog

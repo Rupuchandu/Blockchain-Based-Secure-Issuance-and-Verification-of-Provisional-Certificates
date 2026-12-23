@@ -13,6 +13,7 @@ export const ROLE_HOME_ROUTES = {
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [integrationMode, setIntegrationMode] = useState('real');
+  const [authIntegrationMode, setAuthIntegrationMode] = useState('real');
   const [loading, setLoading] = useState(true);
 
   const refreshSession = useCallback(async () => {
@@ -22,6 +23,9 @@ export function AuthProvider({ children }) {
       setCsrfToken(res.data.csrfToken);
       if (res.data.integrationMode) {
         setIntegrationMode(res.data.integrationMode);
+      }
+      if (res.data.authIntegrationMode) {
+        setAuthIntegrationMode(res.data.authIntegrationMode);
       }
     } catch {
       setUser(null);
@@ -65,6 +69,7 @@ export function AuthProvider({ children }) {
         user,
         loading,
         integrationMode,
+        authIntegrationMode,
         isAuthenticated: Boolean(user),
         establishSession,
         refreshSession,

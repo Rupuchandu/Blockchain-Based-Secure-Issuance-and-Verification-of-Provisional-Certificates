@@ -7,7 +7,7 @@ import { AlertBanner } from '../../components/common/Toast';
 import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import { PageHeader, SectionCard } from '../../components/common/DashboardPrimitives';
-import { IconDownload } from '../../components/common/Icons';
+import { IconDownload, IconTrash } from '../../components/common/Icons';
 
 export function HolderCertificatesPage() {
   const [searchParams] = useSearchParams();
@@ -16,8 +16,11 @@ export function HolderCertificatesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const loadCertificates = useCallback(() => {
     setLoading(true);
     const params = new URLSearchParams();
     if (search.trim()) params.set('search', search.trim());
@@ -28,14 +31,42 @@ export function HolderCertificatesPage() {
       .finally(() => setLoading(false));
   }, [search]);
 
+  useEffect(() => {
+    loadCertificates();
+  }, [loadCertificates]);
+
+  const handleDeleteCertificate = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/holder/credentials/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const identifier = deleteTarget.credential_identifier;
+      setData((prev) => ({
+        ...prev,
+        items: prev.items.filter((item) => item.id !== deletedId),
+        total: Math.max(0, prev.total - 1),
+      }));
+      setSuccess(`Certificate ${identifier} was deleted.`);
+      setDeleteTarget(null);
+      loadCertificates();
+    } catch (err) {
+      setError(err.message || 'Unable to delete certificate.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-[18px]">
       <PageHeader
         title="My Provisional Certificates"
-        description="All academic credentials issued to your authenticated DID."
+        description="All academic credentials issued to your account."
       />
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <div className="card-surface overflow-hidden">
         <div className="p-5 border-b border-[#D6E5E0]">
@@ -63,7 +94,18 @@ export function HolderCertificatesPage() {
               label: 'Issued',
               render: (c) => (c.issued_at ? new Date(c.issued_at).toLocaleDateString() : '—'),
             },
-            { key: 'credential_status', label: 'Status', render: (c) => <StatusBadge value={c.credential_status} /> },
+            {
+              key: 'credential_status',
+              label: 'Status',
+              render: (c) => (
+                <div className="space-y-1">
+                  <StatusBadge value={c.credential_status} />
+                  {c.credential_status === 'REVOKED' && (
+                    <p className="text-[11px] font-semibold text-[#C2401F]">Revoked by authority</p>
+                  )}
+                </div>
+              ),
+            },
             {
               key: 'actions',
               label: 'Actions',
@@ -88,6 +130,15 @@ export function HolderCertificatesPage() {
                   >
                     <IconDownload className="w-3.5 h-3.5" /> PDF
                   </a>
+                  <button
+                    type="button"
+                    title="Delete certificate"
+                    aria-label={`Delete ${c.credential_identifier}`}
+                    onClick={() => setDeleteTarget(c)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
                 </div>
               ),
             },
@@ -112,6 +163,17 @@ export function HolderCertificatesPage() {
           />
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteCertificate}
+        loading={busy}
+        danger
+        title="Delete Certificate"
+        message={`Delete ${deleteTarget?.credential_identifier || 'this certificate'} from your portal? It will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }
@@ -284,9 +346,12 @@ export function HolderSharesPage() {
   const handleRevoke = async () => {
     if (!revokeTarget) return;
     setBusy(true);
+    setError('');
     try {
       await api.delete(`/holder/shares/${revokeTarget.id}`);
-      setSuccess('Sharing link revoked.');
+      const deletedId = revokeTarget.id;
+      setItems((prev) => prev.filter((item) => item.id !== deletedId));
+      setSuccess('Sharing link deleted.');
       setRevokeTarget(null);
       load();
     } catch (err) {
@@ -337,18 +402,17 @@ export function HolderSharesPage() {
             {
               key: 'actions',
               label: 'Actions',
-              render: (s) =>
-                s.is_active && new Date(s.expires_at) > new Date() ? (
-                  <button
-                    type="button"
-                    onClick={() => setRevokeTarget(s)}
-                    className="text-xs font-bold text-[#C2401F] hover:underline"
-                  >
-                    Revoke Link
-                  </button>
-                ) : (
-                  <span className="text-xs text-[#5F7A78]">Closed</span>
-                ),
+              render: (s) => (
+                <button
+                  type="button"
+                  title="Delete share link"
+                  aria-label={`Delete share link for ${s.credential_identifier}`}
+                  onClick={() => setRevokeTarget(s)}
+                  className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                >
+                  <IconTrash className="w-4 h-4" />
+                </button>
+              ),
             },
           ]}
         />
@@ -360,9 +424,9 @@ export function HolderSharesPage() {
         onConfirm={handleRevoke}
         loading={busy}
         danger
-        title="Revoke Sharing Link"
-        message="Revoke this sharing token immediately? Any verifier attempting to use it afterward will receive an expired link failure."
-        confirmLabel="Revoke Link"
+        title="Delete Sharing Link"
+        message="Delete this sharing link? It will be permanently removed and will no longer be displayed."
+        confirmLabel="Delete"
       />
     </div>
   );

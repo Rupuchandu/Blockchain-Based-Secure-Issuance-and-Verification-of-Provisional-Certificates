@@ -6,10 +6,10 @@ async function getAdminDashboardData(rangeDays = 30) {
   const [statsRes, activityRes, issuanceRes, failureDistRes, recentCertsRes] = await Promise.all([
     query(`
       SELECT
-        (SELECT COUNT(*)::int FROM credentials) AS total_certificates,
-        (SELECT COUNT(*)::int FROM verification_logs WHERE verification_status = 'VALID') AS verified_certificates,
-        (SELECT COUNT(*)::int FROM failed_verification_logs) AS failed_verifications,
-        (SELECT COUNT(*)::int FROM users) AS total_users
+        (SELECT COUNT(*)::int FROM credentials WHERE deleted_at IS NULL) AS total_certificates,
+        (SELECT COUNT(*)::int FROM verification_logs WHERE verification_status = 'VALID' AND admin_deleted_at IS NULL) AS verified_certificates,
+        (SELECT COUNT(*)::int FROM failed_verification_logs fvl WHERE NOT EXISTS (SELECT 1 FROM hidden_log_records hlr WHERE hlr.log_type = 'FAILED_VERIFICATION_LOG' AND hlr.record_id = fvl.id)) AS failed_verifications,
+        (SELECT COUNT(*)::int FROM users WHERE archived_at IS NULL) AS total_users
     `),
     query(
       `SELECT TO_CHAR(d::date, 'YYYY-MM-DD') AS day,
@@ -56,6 +56,7 @@ async function getAdminDashboardData(rangeDays = 30) {
               u_issuer.full_name AS issuer_name
        FROM credentials c
        JOIN users u_issuer ON u_issuer.id = c.issuer_id
+       WHERE c.deleted_at IS NULL
        ORDER BY c.created_at DESC
        LIMIT 8`
     ),
@@ -80,13 +81,13 @@ async function getIssuerDashboardData(issuerId) {
         COUNT(*) FILTER (WHERE delivery_status = 'PENDING')::int AS pending_delivery,
         COUNT(*) FILTER (WHERE credential_status IN ('EXPIRED', 'REVOKED'))::int AS expired_or_revoked
        FROM credentials
-       WHERE issuer_id = $1`,
+       WHERE issuer_id = $1 AND deleted_at IS NULL`,
       [issuerId]
     ),
     query(
       `SELECT id, template_name, version, status, updated_at
        FROM certificate_templates
-       WHERE created_by = $1 AND status <> 'ARCHIVED'
+       WHERE created_by = $1 AND status <> 'ARCHIVED' AND deleted_at IS NULL
        ORDER BY updated_at DESC
        LIMIT 5`,
       [issuerId]
@@ -99,7 +100,7 @@ async function getIssuerDashboardData(issuerId) {
               ct.template_name
        FROM credentials c
        JOIN certificate_templates ct ON ct.id = c.template_id
-       WHERE c.issuer_id = $1
+       WHERE c.issuer_id = $1 AND c.deleted_at IS NULL
        ORDER BY c.created_at DESC
        LIMIT 8`,
       [issuerId]
@@ -132,19 +133,20 @@ async function getHolderDashboardData(holderId) {
   const [statsRes, certsRes, sharesRes] = await Promise.all([
     query(
       `SELECT
-        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1) AS total_certificates,
-        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND credential_status IN ('ISSUED', 'DELIVERED') AND (expires_at IS NULL OR expires_at > (NOW() AT TIME ZONE 'UTC'))) AS active_certificates,
-        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND (credential_status = 'EXPIRED' OR (expires_at IS NOT NULL AND expires_at <= (NOW() AT TIME ZONE 'UTC')))) AS expired_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND deleted_at IS NULL AND holder_deleted_at IS NULL) AS total_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND deleted_at IS NULL AND holder_deleted_at IS NULL AND credential_status IN ('ISSUED', 'DELIVERED') AND (expires_at IS NULL OR expires_at > (NOW() AT TIME ZONE 'UTC'))) AS active_certificates,
+        (SELECT COUNT(*)::int FROM credentials WHERE holder_id = $1 AND deleted_at IS NULL AND holder_deleted_at IS NULL AND (credential_status = 'EXPIRED' OR (expires_at IS NOT NULL AND expires_at <= (NOW() AT TIME ZONE 'UTC')))) AS expired_certificates,
         (SELECT COUNT(*)::int FROM credential_shares WHERE holder_id = $1 AND is_active = TRUE AND expires_at > (NOW() AT TIME ZONE 'UTC')) AS active_sharing_links`,
       [holderId]
     ),
     query(
       `SELECT c.id, c.credential_identifier, c.issued_at, c.expires_at, c.credential_status, c.delivery_status,
-              c.credential_claims, i.institution_name, ct.template_name
+              c.ids_offer_short_url, c.ids_offer_status,
+              c.credential_claims, c.template_snapshot, i.institution_name, ct.template_name
        FROM credentials c
        JOIN institutions i ON i.id = c.institution_id
        JOIN certificate_templates ct ON ct.id = c.template_id
-       WHERE c.holder_id = $1
+       WHERE c.holder_id = $1 AND c.deleted_at IS NULL AND c.holder_deleted_at IS NULL
        ORDER BY c.created_at DESC`,
       [holderId]
     ),
@@ -175,7 +177,7 @@ async function getVerifierDashboardData(verifierId) {
         COUNT(*) FILTER (WHERE verification_status LIKE 'INVALID_%')::int AS invalid_certificates,
         COUNT(*) FILTER (WHERE verification_status = 'VERIFICATION_UNAVAILABLE')::int AS unavailable_verifications
        FROM verification_logs
-       WHERE verifier_id = $1`,
+       WHERE verifier_id = $1 AND hidden_by_verifier_at IS NULL`,
       [verifierId]
     ),
     query(
@@ -186,7 +188,7 @@ async function getVerifierDashboardData(verifierId) {
        FROM verification_logs vl
        LEFT JOIN credentials c ON c.id = vl.credential_id
        LEFT JOIN institutions i ON i.id = c.institution_id
-       WHERE vl.verifier_id = $1
+       WHERE vl.verifier_id = $1 AND vl.hidden_by_verifier_at IS NULL
        ORDER BY vl.verified_at DESC
        LIMIT 10`,
       [verifierId]

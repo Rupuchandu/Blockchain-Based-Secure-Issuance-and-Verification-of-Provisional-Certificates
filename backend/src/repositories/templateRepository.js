@@ -1,7 +1,7 @@
-const { query } = require('../config/db');
+const { query, withTransaction } = require('../config/db');
 
 async function listTemplates({ institutionId = null, createdBy = null, search = '', status = '', page = 1, limit = 20 }) {
-  const conditions = [];
+  const conditions = ['ct.deleted_at IS NULL'];
   const params = [];
   let idx = 1;
 
@@ -128,6 +128,36 @@ async function archiveTemplate(id) {
   return findTemplateById(id);
 }
 
+async function deleteTemplate(id) {
+  return withTransaction(async (client) => {
+    await client.query('SAVEPOINT try_hard_delete_template');
+    try {
+      const hardRes = await client.query(
+        `DELETE FROM certificate_templates WHERE id = $1 RETURNING id, template_name`,
+        [id]
+      );
+      await client.query('RELEASE SAVEPOINT try_hard_delete_template');
+      if (hardRes.rows.length === 0) return null;
+      return { ...hardRes.rows[0], deletedMode: 'HARD' };
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT try_hard_delete_template');
+      await client.query('RELEASE SAVEPOINT try_hard_delete_template');
+      if (!['23503', '23001', 'P0001'].includes(error.code)) throw error;
+      const hideRes = await client.query(
+        `UPDATE certificate_templates
+         SET status = 'ARCHIVED',
+             deleted_at = (NOW() AT TIME ZONE 'UTC'),
+             updated_at = (NOW() AT TIME ZONE 'UTC')
+         WHERE id = $1 AND deleted_at IS NULL
+         RETURNING id, template_name`,
+        [id]
+      );
+      if (hideRes.rows.length === 0) return null;
+      return { ...hideRes.rows[0], deletedMode: 'ARCHIVED' };
+    }
+  });
+}
+
 module.exports = {
   listTemplates,
   findTemplateById,
@@ -135,4 +165,5 @@ module.exports = {
   updateTemplate,
   duplicateTemplate,
   archiveTemplate,
+  deleteTemplate,
 };

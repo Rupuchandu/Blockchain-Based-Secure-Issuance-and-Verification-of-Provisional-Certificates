@@ -5,21 +5,24 @@ import { AlertBanner, StatCard } from '../../components/common/Toast';
 import { DashboardHeroBanner, SectionCard } from '../../components/common/DashboardPrimitives';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { DataTable } from '../../components/common/DataTable';
-import { Modal } from '../../components/common/Modal';
+import { ConfirmDialog, Modal } from '../../components/common/Modal';
 import { CertificatePreview } from '../../components/certificates/CertificatePreview';
 import {
   FailureDistributionChart,
   IssuanceTrendChart,
   VerificationActivityChart,
 } from '../../components/charts/Charts';
-import { IconAlert, IconCertificate, IconDocumentCheck, IconNetwork, IconUsers } from '../../components/common/Icons';
+import { IconAlert, IconCertificate, IconDocumentCheck, IconNetwork, IconTrash, IconUsers } from '../../components/common/Icons';
 
 export function AdminDashboard() {
   const [range, setRange] = useState(30);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [selectedCert, setSelectedCert] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -47,12 +50,35 @@ export function AdminDashboard() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.delete(`/credentials/${deleteTarget.id}`);
+      const deletedId = deleteTarget.id;
+      const identifier = deleteTarget.credential_identifier;
+      setData((prev) => prev ? {
+        ...prev,
+        recentCertificates: (prev.recentCertificates || []).filter((item) => item.id !== deletedId),
+      } : prev);
+      setSuccess(`Certificate ${identifier} was deleted.`);
+      setDeleteTarget(null);
+      await loadDashboard();
+    } catch (err) {
+      setError(err.message || 'Unable to delete certificate.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const stats = data?.stats || {};
   const network = data?.networkStatus || {};
 
   return (
     <div className="space-y-[18px]">
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+      {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
 
       <DashboardHeroBanner
         badge="BCovrin Test Network • Hyperledger Indy Infrastructure"
@@ -264,6 +290,15 @@ export function AdminDashboard() {
                   >
                     Full View
                   </Link>
+                  <button
+                    type="button"
+                    title="Delete certificate"
+                    aria-label={`Delete ${r.credential_identifier}`}
+                    onClick={() => setDeleteTarget(r)}
+                    className="text-[#C2401F] hover:text-[#9E3017] p-1 rounded-md"
+                  >
+                    <IconTrash className="w-4 h-4" />
+                  </button>
                 </div>
               ),
             },
@@ -288,6 +323,17 @@ export function AdminDashboard() {
           />
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        loading={busy}
+        danger
+        title="Delete Certificate"
+        message={`Delete ${deleteTarget?.credential_identifier || 'this certificate'}? It will be removed and will no longer be displayed.`}
+        confirmLabel="Delete"
+      />
     </div>
   );
 }
