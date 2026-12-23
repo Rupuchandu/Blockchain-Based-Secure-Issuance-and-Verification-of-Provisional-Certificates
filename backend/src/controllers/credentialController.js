@@ -45,6 +45,9 @@ async function listCredentials(req, res, next) {
       filters.issuerId = req.user.id;
     } else if (req.user.role === 'HOLDER') {
       filters.holderId = req.user.id;
+      filters.excludeRevoked = true;
+    } else if (req.user.role === 'ADMIN') {
+      filters.excludeRevoked = true;
     }
 
     const data = await credentialRepo.listCredentials(filters);
@@ -58,7 +61,12 @@ function authorizeCredentialRead(credential, user) {
   if (!credential) {
     throw new NotFoundError('Credential not found.');
   }
-  if (user.role === 'ADMIN') return;
+  if (user.role === 'ADMIN') {
+    if (credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('This certificate has been revoked and removed from monitoring.');
+    }
+    return;
+  }
   if (user.role === 'ISSUER' && credential.issuer_id === user.id) return;
   if (user.role === 'HOLDER' && credential.holder_id === user.id) {
     if (credential.credential_status === 'REVOKED') {

@@ -280,11 +280,11 @@ export function validateUserPayload(payload, expectedRole = null) {
     const examYearRaw = sp.examYear !== null && sp.examYear !== undefined ? String(sp.examYear).trim() : '';
     const examYearNum = examYearRaw ? Number(examYearRaw) : null;
 
-    if (rollNumber.length < 2) errors.push('Roll Number');
-    if (registrationNumber.length < 2) errors.push('Registration Number');
-    if (degree.length < 2) errors.push('Degree');
-    if (branch.length < 2) errors.push('Branch');
-    if (academicYear.length < 4) errors.push('Academic Year');
+    if (rollNumber.length < 2 || rollNumber.length > 64) errors.push('Roll Number (2-64 chars)');
+    if (registrationNumber.length < 2 || registrationNumber.length > 64) errors.push('Registration Number (2-64 chars)');
+    if (degree.length < 2 || degree.length > 128) errors.push('Degree (2-128 chars)');
+    if (branch.length < 2 || branch.length > 128) errors.push('Branch (2-128 chars)');
+    if (academicYear.length < 4 || academicYear.length > 32) errors.push('Academic Year (4-32 chars)');
     if (!gradRaw || Number.isNaN(gradYear) || !Number.isInteger(gradYear) || gradYear < 1950 || gradYear > 2100) {
       errors.push('Graduation Year (1950-2100)');
     }
@@ -305,17 +305,17 @@ export function validateUserPayload(payload, expectedRole = null) {
       branch,
       academicYear,
       graduationYear: !Number.isNaN(gradYear) && gradRaw ? gradYear : '',
-      cgpa: !Number.isNaN(cgpaNum) && cgpaRaw !== '' ? cgpaNum : '',
-      fatherName: String(sp.fatherName || '').trim(),
-      motherName: String(sp.motherName || '').trim(),
+      cgpa: !Number.isNaN(cgpaNum) && cgpaRaw !== '' ? Number(cgpaNum.toFixed(2)) : '',
+      fatherName: String(sp.fatherName || '').trim().slice(0, 255),
+      motherName: String(sp.motherName || '').trim().slice(0, 255),
       gender: ['MALE', 'FEMALE', 'OTHER', 'UNSPECIFIED'].includes(String(sp.gender || '').toUpperCase())
         ? String(sp.gender).toUpperCase()
         : 'UNSPECIFIED',
       aadhaarNumber: aadhaarDigits,
-      mediumOfInstruction: String(sp.mediumOfInstruction || 'English').trim() || 'English',
-      examMonth: String(sp.examMonth || '').trim(),
+      mediumOfInstruction: (String(sp.mediumOfInstruction || 'English').trim() || 'English').slice(0, 64),
+      examMonth: String(sp.examMonth || '').trim().slice(0, 32),
       examYear: examYearNum,
-      classDivision: String(sp.classDivision || '').trim(),
+      classDivision: String(sp.classDivision || '').trim().slice(0, 64),
     };
   }
 
@@ -351,6 +351,9 @@ function matrixToUserRows(matrix, expectedRole = null) {
   }
 
   const seenEmails = new Set();
+  const seenDids = new Set();
+  const seenRolls = new Set();
+  const seenRegs = new Set();
   const parsedRows = [];
   for (let i = 1; i < matrix.length; i += 1) {
     const row = matrix[i];
@@ -400,6 +403,37 @@ function matrixToUserRows(matrix, expectedRole = null) {
         check.errors.push('Duplicate email in file');
       } else {
         seenEmails.add(lowerEmail);
+      }
+    }
+
+    const didVal = (check.payload.did || '').trim();
+    if (didVal) {
+      if (seenDids.has(didVal)) {
+        check.valid = false;
+        check.errors.push('Duplicate DID in file');
+      } else {
+        seenDids.add(didVal);
+      }
+    }
+
+    if (check.payload.roleName === 'HOLDER' && check.payload.studentProfile) {
+      const roll = (check.payload.studentProfile.rollNumber || '').trim().toUpperCase();
+      const reg = (check.payload.studentProfile.registrationNumber || '').trim().toUpperCase();
+      if (roll) {
+        if (seenRolls.has(roll)) {
+          check.valid = false;
+          check.errors.push('Duplicate Roll Number in file');
+        } else {
+          seenRolls.add(roll);
+        }
+      }
+      if (reg) {
+        if (seenRegs.has(reg)) {
+          check.valid = false;
+          check.errors.push('Duplicate Registration Number in file');
+        } else {
+          seenRegs.add(reg);
+        }
       }
     }
 

@@ -2,7 +2,9 @@ const { sendSuccess } = require('../utils/response');
 const { NotFoundError, BadRequestError } = require('../utils/errors');
 const { parsePagination } = require('../utils/pagination');
 const { maskAadhaar } = require('../services/credentials/pdfService');
+const { generateUniqueDid } = require('../utils/crypto');
 const { bulkUserItemSchema } = require('../validators/schemas');
+const biometricService = require('../services/auth/biometricService');
 const userRepo = require('../repositories/userRepository');
 const sessionRepo = require('../repositories/sessionRepository');
 const auditRepo = require('../repositories/auditRepository');
@@ -66,9 +68,12 @@ async function createUser(req, res, next) {
 
     const user = await userRepo.createUser({
       ...req.body,
+      did: req.body.did && String(req.body.did).trim() ? String(req.body.did).trim() : generateUniqueDid(req.body.roleName),
       institutionId,
       studentProfile,
     });
+
+    const biometricEmail = await biometricService.issueEnrollmentEmailForUser(user);
 
     await auditRepo.logEvent({
       userId: req.user.id,
@@ -76,10 +81,14 @@ async function createUser(req, res, next) {
       resourceType: 'USER',
       resourceId: user.id,
       result: 'SUCCESS',
-      metadata: { role: user.role_name, email: user.email },
+      metadata: {
+        role: user.role_name,
+        email: user.email,
+        biometricEmailMode: biometricEmail?.mode || null,
+      },
     });
 
-    return sendSuccess(res, 201, 'User created successfully.', { user });
+    return sendSuccess(res, 201, 'User created successfully.', { user, biometricEmail });
   } catch (err) {
     return next(err);
   }
@@ -298,7 +307,7 @@ async function bulkCreateUsers(req, res, next) {
         row: i + 1,
         fullName: item.fullName,
         email: item.email.toLowerCase(),
-        did: item.did || null,
+        did: item.did && String(item.did).trim() ? String(item.did).trim() : generateUniqueDid(item.roleName),
         roleName: item.roleName,
         studentProfile: item.roleName === 'HOLDER' ? studentProfile : null,
       });
@@ -308,6 +317,9 @@ async function bulkCreateUsers(req, res, next) {
       ? await userRepo.bulkCreateUsers(validItems, institutionId)
       : { created: [], errors: [] };
 
+    const bulkEmailSummary = await biometricService.issueEnrollmentEmailsForBulkUsers(dbResult.created);
+    const emailsDispatched = bulkEmailSummary.queued || 0;
+
     const allErrors = [...errors, ...dbResult.errors].sort((a, b) => a.row - b.row);
 
     await auditRepo.logEvent({
@@ -315,7 +327,11 @@ async function bulkCreateUsers(req, res, next) {
       action: 'USERS_BULK_IMPORTED',
       resourceType: 'USER',
       result: allErrors.length === 0 ? 'SUCCESS' : 'PARTIAL',
-      metadata: { createdCount: dbResult.created.length, failedCount: allErrors.length },
+      metadata: {
+        createdCount: dbResult.created.length,
+        failedCount: allErrors.length,
+        emailsDispatched,
+      },
     });
 
     return sendSuccess(
@@ -325,6 +341,7 @@ async function bulkCreateUsers(req, res, next) {
       {
         createdCount: dbResult.created.length,
         failedCount: allErrors.length,
+        emailsDispatched,
         created: dbResult.created,
         errors: allErrors,
       }

@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { api } from '../../services/api';
 import { ROLE_HOME_ROUTES, useAuth } from '../../context/AuthContext';
 import { AlertBanner } from '../../components/common/Toast';
+import { FaceCaptureScanner } from '../../components/auth/FaceCaptureScanner';
 import { IconCheck, IconKey, IconShield } from '../../components/common/Icons';
 
 const ROLE_OPTIONS = [
@@ -54,6 +55,7 @@ export function LoginPage() {
   const [verifierForm, setVerifierForm] = useState(INITIAL_VERIFIER_FORM);
   const [challengeData, setChallengeData] = useState(null);
   const [qrUrl, setQrUrl] = useState('');
+  const [showFaceScanner, setShowFaceScanner] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -80,6 +82,7 @@ export function LoginPage() {
     setVerifierForm(INITIAL_VERIFIER_FORM);
     setChallengeData(null);
     setQrUrl('');
+    setShowFaceScanner(false);
     setError('');
     setSuccess('');
   };
@@ -89,6 +92,7 @@ export function LoginPage() {
     setSuccess('');
     setChallengeData(null);
     setQrUrl('');
+    setShowFaceScanner(false);
     setVerifierMode('login');
     setStep('proof');
   };
@@ -184,7 +188,8 @@ export function LoginPage() {
         intendedRole,
       });
       setChallengeData(res.data);
-      const qr = await QRCode.toDataURL(
+      const qrTarget =
+        res.data.biometricLoginUrl ||
         JSON.stringify({
           type: 'PROCERTIFY_AUTH_CHALLENGE',
           requestReference: res.data.requestReference,
@@ -192,13 +197,63 @@ export function LoginPage() {
           intendedRole,
           email: res.data.email,
           expiresAt: res.data.expiresAt,
-        }),
-        { width: 220, margin: 1 }
-      );
+        });
+      const qr = await QRCode.toDataURL(qrTarget, { width: 220, margin: 1 });
       setQrUrl(qr);
-      setSuccess('Email verified. Scan the QR code with your identity wallet to sign in.');
+      setShowFaceScanner(false);
+      setSuccess(
+        res.data.biometricsEnrolled
+          ? 'Email verified. Scan the QR code to verify your face biometrics and sign in.'
+          : 'Email verified, but face biometrics are not registered yet. Please scan the registration QR code sent to your email.'
+      );
     } catch (err) {
       setError(err.message || 'Email not found for the selected role.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!challengeData?.requestReference || !challengeData?.challenge) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.get(
+          `/auth/biometric-login-status?requestReference=${encodeURIComponent(
+            challengeData.requestReference
+          )}&challenge=${encodeURIComponent(challengeData.challenge)}`
+        );
+        if (res.data?.authenticated) {
+          clearInterval(timer);
+          establishSession(res.data);
+          setSuccess('Face biometrics verified. Redirecting...');
+          navigate(getSafeRedirect(res.data.user.role), { replace: true });
+        }
+      } catch {
+        // Keep polling until verified or expired
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [challengeData, establishSession, navigate]);
+
+  const handleSameDeviceFaceLogin = async (descriptor) => {
+    if (!challengeData) return;
+    setError('');
+    setSuccess('');
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/biometric-login', {
+        requestReference: challengeData.requestReference,
+        challenge: challengeData.challenge,
+        descriptor,
+        sameDevice: true,
+      });
+      if (res.data?.authenticated) {
+        establishSession(res.data);
+        setSuccess('Face biometrics matched. Redirecting...');
+        navigate(getSafeRedirect(res.data.user.role), { replace: true });
+      }
+    } catch (err) {
+      setError(err.message || 'Face biometric verification failed.');
     } finally {
       setLoading(false);
     }
@@ -745,11 +800,11 @@ export function LoginPage() {
                 <div className="pt-4 border-t border-[#D6E5E0] space-y-4 text-center">
                   <div className="space-y-2">
                     <p className="font-display text-sm font-bold text-[#0D2B2C]">
-                      Scan QR Code to Sign In
+                      Scan QR Code for Face Biometric Sign In
                     </p>
                     <img
                       src={qrUrl}
-                      alt="Authentication proof request QR code"
+                      alt="Biometric login QR code"
                       className="w-48 h-48 mx-auto rounded-[14px] border border-[#D6E5E0] bg-white p-2"
                     />
                     <p className="text-xs text-[#5F7A78] break-all">
@@ -758,21 +813,44 @@ export function LoginPage() {
                     <p className="text-xs text-[#5F7A78]">
                       Expires: {new Date(challengeData.expiresAt).toLocaleTimeString()}
                     </p>
-                    {challengeData.proofRequest?.simulated && (
-                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#FFE6DF] text-[#C2401F] text-[11px] font-semibold">
-                        Dev Simulated Mode
-                      </span>
+                    {!challengeData.biometricsEnrolled && (
+                      <p className="text-xs text-[#C2401F] bg-[#FFE6DF] border border-[#FF6B4A]/35 rounded-xl p-2.5">
+                        Face biometrics not yet registered for this account. Scan the QR code from your welcome email first.
+                      </p>
                     )}
                   </div>
+
+                  {challengeData.biometricsEnrolled && (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowFaceScanner((prev) => !prev)}
+                        className="pc-btn pc-btn-teal w-full py-2.5 px-4 text-sm"
+                      >
+                        {showFaceScanner ? 'Hide Camera Scanner' : 'Scan Face on This Device'}
+                      </button>
+
+                      {showFaceScanner && (
+                        <div className="pt-2 text-left">
+                          <FaceCaptureScanner
+                            buttonLabel="Verify Face & Sign In"
+                            busy={loading}
+                            onCapture={handleSameDeviceFaceLogin}
+                            onError={setError}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {integrationMode === 'development_mock' && (
                     <button
                       type="button"
                       disabled={loading}
                       onClick={handleDevCompleteSignIn}
-                      className="pc-btn pc-btn-teal w-full py-2.5 px-4 text-sm disabled:opacity-60"
+                      className="pc-btn pc-btn-secondary w-full py-2 px-4 text-xs disabled:opacity-60"
                     >
-                      {loading ? 'Signing In...' : 'Complete Sign In (Dev Wallet)'}
+                      {loading ? 'Signing In...' : 'Complete Sign In (Dev Wallet Fallback)'}
                     </button>
                   )}
                 </div>

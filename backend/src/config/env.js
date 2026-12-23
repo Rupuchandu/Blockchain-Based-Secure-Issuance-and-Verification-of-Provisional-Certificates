@@ -55,6 +55,14 @@ function validateEnv() {
     idsIssuerDid: process.env.IDS_ISSUER_DID || '',
     idsWalletReference: process.env.IDS_WALLET_REFERENCE || '',
     credentialIntegrationMode: integrationMode,
+    smtpHost: process.env.SMTP_HOST || '',
+    smtpPort: Number(process.env.SMTP_PORT || 587),
+    smtpSecure: process.env.SMTP_SECURE === 'true',
+    smtpUser: process.env.SMTP_USER || '',
+    smtpPass: process.env.SMTP_PASS || '',
+    smtpFrom: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@certverify.local',
+    biometricMatchThreshold: Number(process.env.BIOMETRIC_MATCH_THRESHOLD || 0.85),
+    biometricTokenExpiryHours: Number(process.env.BIOMETRIC_TOKEN_EXPIRY_HOURS || 72),
   };
 }
 

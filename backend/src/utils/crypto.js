@@ -96,11 +96,21 @@ function verifyPassword(password, storedHash) {
   return timingSafeEqualHex(derivedHex, expectedHex);
 }
 
+function generateUniqueDid(roleName = 'USER') {
+  const prefix = String(roleName || 'USER')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 3) || 'USR';
+  const randomPart = crypto.randomBytes(16).toString('base64url');
+  return `did:indy:bcovrin:test:${prefix}${randomPart}`;
+}
+
 module.exports = {
   canonicalize,
   canonicalStringify,
   sha256Hex,
   generateSecureToken,
+  generateUniqueDid,
   buildCanonicalCredentialPayload,
   hashCredentialClaims,
   timingSafeEqualHex,

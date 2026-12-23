@@ -59,6 +59,7 @@ export function AdminUsersPage() {
 
   const [roleModal, setRoleModal] = useState(null);
   const [statusModal, setStatusModal] = useState(null);
+  const [editModal, setEditModal] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null); // null | { mode: 'single', user } | { mode: 'role', roleName }
 
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -169,9 +170,18 @@ export function AdminUsersPage() {
           cgpa: Number(newUser.cgpa),
         };
       }
-      await api.post('/users', payload);
+      const createRes = await api.post('/users', payload);
+      const bioEmail = createRes.data?.biometricEmail;
       closeEnrollModal();
-      setSuccess(`Authorized ${newUser.roleName.toLowerCase()} enrolled successfully.`);
+      if (bioEmail?.sent) {
+        setSuccess(`Authorized ${newUser.roleName.toLowerCase()} enrolled and biometric registration QR email sent to ${newUser.email}.`);
+      } else if (bioEmail?.registrationUrl) {
+        setSuccess(
+          `Authorized ${newUser.roleName.toLowerCase()} enrolled. SMTP not configured (dev preview link): ${bioEmail.registrationUrl}`
+        );
+      } else {
+        setSuccess(`Authorized ${newUser.roleName.toLowerCase()} enrolled successfully.`);
+      }
       loadData();
     } catch (err) {
       setError(err.message || 'Failed to create user.');
@@ -205,6 +215,60 @@ export function AdminUsersPage() {
       loadData();
     } catch (err) {
       setError(err.message || 'Failed to update account status.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openEditModal = (u) => {
+    setError('');
+    setSuccess('');
+    setEditModal({
+      id: u.id,
+      roleName: u.role_name,
+      fullName: u.full_name || '',
+      email: u.email || '',
+      did: u.did || '',
+      rollNumber: u.roll_number || '',
+      registrationNumber: u.registration_number || '',
+      degree: u.degree || '',
+      branch: u.branch || '',
+      academicYear: u.academic_year || '',
+      graduationYear: u.graduation_year ?? '',
+      cgpa: u.cgpa ?? '',
+    });
+  };
+
+  const handleSaveEditUser = async (e) => {
+    e.preventDefault();
+    if (!editModal) return;
+    setSubmitting(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api.patch(`/users/${editModal.id}`, {
+        fullName: editModal.fullName.trim(),
+        email: editModal.email.trim(),
+        did: editModal.did.trim() || null,
+      });
+
+      if (editModal.roleName === 'HOLDER') {
+        await api.put(`/users/${editModal.id}/student-profile`, {
+          rollNumber: editModal.rollNumber.trim(),
+          registrationNumber: editModal.registrationNumber.trim(),
+          degree: editModal.degree.trim(),
+          branch: editModal.branch.trim(),
+          academicYear: editModal.academicYear.trim(),
+          graduationYear: Number(editModal.graduationYear),
+          cgpa: Number(editModal.cgpa),
+        });
+      }
+
+      setSuccess(`Updated ${editModal.roleName.toLowerCase()} details for ${editModal.fullName}.`);
+      setEditModal(null);
+      loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to update user details.');
     } finally {
       setSubmitting(false);
     }
@@ -305,17 +369,42 @@ export function AdminUsersPage() {
         };
       });
 
-      // Re-check duplicate emails across the whole batch
+      // Re-check duplicate email, DID, rollNumber, and registrationNumber across the batch
       const emailCounts = new Map();
+      const didCounts = new Map();
+      const rollCounts = new Map();
+      const regCounts = new Map();
       updated.forEach((r) => {
         const em = (r.payload.email || '').toLowerCase();
         if (em) emailCounts.set(em, (emailCounts.get(em) || 0) + 1);
+        const didVal = (r.payload.did || '').trim();
+        if (didVal) didCounts.set(didVal, (didCounts.get(didVal) || 0) + 1);
+        if (r.payload.roleName === 'HOLDER' && r.payload.studentProfile) {
+          const roll = (r.payload.studentProfile.rollNumber || '').trim().toUpperCase();
+          const reg = (r.payload.studentProfile.registrationNumber || '').trim().toUpperCase();
+          if (roll) rollCounts.set(roll, (rollCounts.get(roll) || 0) + 1);
+          if (reg) regCounts.set(reg, (regCounts.get(reg) || 0) + 1);
+        }
       });
+
+      const dupMsgSet = new Set([
+        'Duplicate email in file',
+        'Duplicate DID in file',
+        'Duplicate Roll Number in file',
+        'Duplicate Registration Number in file',
+      ]);
+
       return updated.map((r) => {
+        const errs = r.errors.filter((e) => !dupMsgSet.has(e));
         const em = (r.payload.email || '').toLowerCase();
-        const errs = r.errors.filter((e) => e !== 'Duplicate email in file');
-        if (em && (emailCounts.get(em) || 0) > 1) {
-          errs.push('Duplicate email in file');
+        if (em && (emailCounts.get(em) || 0) > 1) errs.push('Duplicate email in file');
+        const didVal = (r.payload.did || '').trim();
+        if (didVal && (didCounts.get(didVal) || 0) > 1) errs.push('Duplicate DID in file');
+        if (r.payload.roleName === 'HOLDER' && r.payload.studentProfile) {
+          const roll = (r.payload.studentProfile.rollNumber || '').trim().toUpperCase();
+          const reg = (r.payload.studentProfile.registrationNumber || '').trim().toUpperCase();
+          if (roll && (rollCounts.get(roll) || 0) > 1) errs.push('Duplicate Roll Number in file');
+          if (reg && (regCounts.get(reg) || 0) > 1) errs.push('Duplicate Registration Number in file');
         }
         return { ...r, valid: errs.length === 0, errors: errs };
       });
@@ -353,7 +442,16 @@ export function AdminUsersPage() {
       setBulkFileName('');
       loadData();
     } catch (err) {
-      setBulkParseError(err.message || 'Bulk import failed.');
+      const rowErrs = err.data?.errors || [];
+      if (rowErrs.length > 0) {
+        const preview = rowErrs
+          .slice(0, 5)
+          .map((re) => `Row ${re.row} (${re.email}): ${re.error}`)
+          .join(' | ');
+        setBulkParseError(`${err.message || 'Bulk import failed.'} ${preview}`);
+      } else {
+        setBulkParseError(err.message || 'Bulk import failed.');
+      }
     } finally {
       setBulkImporting(false);
     }
@@ -466,6 +564,15 @@ export function AdminUsersPage() {
                 className="text-xs font-bold text-[#0B7A60] hover:underline"
               >
                 Activate
+              </button>
+            )}
+            {['ISSUER', 'HOLDER'].includes(u.role_name) && (
+              <button
+                type="button"
+                onClick={() => openEditModal(u)}
+                className="text-xs font-bold text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
+              >
+                Edit
               </button>
             )}
             {allowDelete && u.role_name !== 'ADMIN' && (
@@ -959,6 +1066,143 @@ export function AdminUsersPage() {
         }
         confirmLabel={deleteTarget?.mode === 'role' ? 'Delete All' : 'Delete User'}
       />
+
+      <Modal
+        open={Boolean(editModal)}
+        onClose={() => setEditModal(null)}
+        title={`Edit ${editModal?.roleName === 'ISSUER' ? 'Issuer' : 'Holder'} Details`}
+        maxWidth="max-w-xl"
+      >
+        {editModal && (
+          <form onSubmit={handleSaveEditUser} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block mb-1.5">Full Name</label>
+                <input
+                  required
+                  value={editModal.fullName}
+                  onChange={(e) => setEditModal({ ...editModal, fullName: e.target.value })}
+                  className="pc-input w-full px-3.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block mb-1.5">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  value={editModal.email}
+                  onChange={(e) => setEditModal({ ...editModal, email: e.target.value })}
+                  className="pc-input w-full px-3.5 py-2"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block mb-1.5">DID (Optional)</label>
+              <input
+                placeholder="did:indy:bcovrin:..."
+                value={editModal.did}
+                onChange={(e) => setEditModal({ ...editModal, did: e.target.value })}
+                className="pc-input w-full px-3.5 py-2 font-mono text-xs"
+              />
+            </div>
+
+            {editModal.roleName === 'HOLDER' && (
+              <div className="pt-2 border-t border-[#D6E5E0] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block mb-1.5">Roll Number</label>
+                  <input
+                    required
+                    value={editModal.rollNumber}
+                    onChange={(e) => setEditModal({ ...editModal, rollNumber: e.target.value })}
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1.5">Registration Number</label>
+                  <input
+                    required
+                    value={editModal.registrationNumber}
+                    onChange={(e) => setEditModal({ ...editModal, registrationNumber: e.target.value })}
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1.5">Degree</label>
+                  <input
+                    required
+                    value={editModal.degree}
+                    onChange={(e) => setEditModal({ ...editModal, degree: e.target.value })}
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1.5">Branch</label>
+                  <input
+                    required
+                    value={editModal.branch}
+                    onChange={(e) => setEditModal({ ...editModal, branch: e.target.value })}
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1.5">Academic Year</label>
+                  <input
+                    required
+                    value={editModal.academicYear}
+                    onChange={(e) => setEditModal({ ...editModal, academicYear: e.target.value })}
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block mb-1.5">Graduation Year</label>
+                    <input
+                      type="number"
+                      required
+                      min={1950}
+                      max={2100}
+                      value={editModal.graduationYear}
+                      onChange={(e) => setEditModal({ ...editModal, graduationYear: e.target.value })}
+                      className="pc-input w-full px-3.5 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1.5">CGPA</label>
+                    <input
+                      type="number"
+                      required
+                      step="0.01"
+                      min={0}
+                      max={10}
+                      value={editModal.cgpa}
+                      onChange={(e) => setEditModal({ ...editModal, cgpa: e.target.value })}
+                      className="pc-input w-full px-3.5 py-2"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditModal(null)}
+                className="pc-btn pc-btn-secondary px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="pc-btn pc-btn-coral px-5 py-2 text-sm disabled:opacity-60"
+              >
+                {submitting ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       <Modal
         open={bulkOpen}

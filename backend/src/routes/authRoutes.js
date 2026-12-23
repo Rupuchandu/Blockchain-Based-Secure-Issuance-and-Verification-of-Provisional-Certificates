@@ -6,6 +6,8 @@ const {
   challengeSchema,
   adminLoginSchema,
   checkEmailChallengeSchema,
+  biometricRegisterSchema,
+  biometricLoginSchema,
   verifierLoginSchema,
   verifierRegisterSchema,
   verifyProofSchema,
@@ -31,6 +33,10 @@ router.post('/admin-login', authLimiter, validateRequest(adminLoginSchema), auth
 router.post('/verifier/register', authLimiter, validateRequest(verifierRegisterSchema), authController.verifierRegister);
 router.post('/verifier-login', authLimiter, validateRequest(verifierLoginSchema), authController.verifierLogin);
 router.post('/check-email', authLimiter, validateRequest(checkEmailChallengeSchema), authController.checkEmailChallenge);
+router.get('/biometric-enrollment', authLimiter, authController.getBiometricEnrollment);
+router.post('/biometric-register', authLimiter, validateRequest(biometricRegisterSchema), authController.registerBiometrics);
+router.post('/biometric-login', authLimiter, validateRequest(biometricLoginSchema), authController.verifyBiometricLogin);
+router.get('/biometric-login-status', authController.getBiometricLoginStatus);
 router.post('/challenge', authLimiter, validateRequest(challengeSchema), authController.createChallenge);
 router.post('/verify-proof', authLimiter, validateRequest(verifyProofSchema), authController.verifyProof);
 

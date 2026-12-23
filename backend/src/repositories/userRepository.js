@@ -1,4 +1,5 @@
 const { query, withTransaction } = require('../config/db');
+const { generateUniqueDid } = require('../utils/crypto');
 
 async function findUserById(id) {
   const res = await query(
@@ -228,11 +229,13 @@ async function createUser({ fullName, email, did, roleName, institutionId, accou
     }
     const roleId = roleRes.rows[0].id;
 
+    const resolvedDid = did && String(did).trim() ? String(did).trim() : generateUniqueDid(roleName);
+
     const userRes = await client.query(
       `INSERT INTO users (full_name, email, did, role_id, institution_id, account_status)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
-      [fullName, email, did || null, roleId, institutionId || null, accountStatus]
+      [fullName, email, resolvedDid, roleId, institutionId || null, accountStatus]
     );
     const userId = userRes.rows[0].id;
 
@@ -500,11 +503,13 @@ async function bulkCreateUsers(items, institutionId) {
 
       await client.query('SAVEPOINT sp_bulk_row');
       try {
+        const resolvedDid =
+          item.did && String(item.did).trim() ? String(item.did).trim() : generateUniqueDid(item.roleName);
         const userRes = await client.query(
           `INSERT INTO users (full_name, email, did, role_id, institution_id, account_status)
            VALUES ($1, $2, $3, $4, $5, 'ACTIVE')
            RETURNING id, full_name, email, did, institution_id, account_status, created_at`,
-          [item.fullName, item.email, item.did || null, roleId, institutionId || null]
+          [item.fullName, item.email, resolvedDid, roleId, institutionId || null]
         );
         const insertedUser = userRes.rows[0];
 
@@ -565,36 +570,60 @@ async function bulkCreateUsers(items, institutionId) {
 }
 
 async function deleteUserById(id) {
-  const res = await query(`DELETE FROM users WHERE id = $1 RETURNING id, email, full_name`, [id]);
-  return res.rows[0] || null;
+  return withTransaction(async (client) => {
+    await client.query(
+      `DELETE FROM failed_verification_logs
+       WHERE verification_log_id IN (SELECT id FROM verification_logs WHERE verifier_id = $1)`,
+      [id]
+    );
+    await client.query(`DELETE FROM verification_logs WHERE verifier_id = $1`, [id]);
+    await client.query(
+      `DELETE FROM credentials
+       WHERE holder_id = $1
+          OR issuer_id = $1
+          OR template_id IN (SELECT id FROM certificate_templates WHERE created_by = $1)`,
+      [id]
+    );
+    await client.query(`DELETE FROM certificate_templates WHERE created_by = $1`, [id]);
+    const res = await client.query(`DELETE FROM users WHERE id = $1 RETURNING id, email, full_name`, [id]);
+    return res.rows[0] || null;
+  });
 }
 
 async function deleteUsersByRole(roleName) {
   return withTransaction(async (client) => {
-    const countRes = await client.query(
-      `SELECT COUNT(*)::int AS total
+    const targetIdsRes = await client.query(
+      `SELECT u.id
        FROM users u
        JOIN roles r ON r.id = u.role_id
        WHERE r.role_name = $1`,
       [roleName]
     );
-    const total = countRes.rows[0]?.total || 0;
+    const targetIds = targetIdsRes.rows.map((r) => r.id);
+    if (targetIds.length === 0) {
+      return { deletedCount: 0, skippedCount: 0 };
+    }
 
+    await client.query(
+      `DELETE FROM failed_verification_logs
+       WHERE verification_log_id IN (SELECT id FROM verification_logs WHERE verifier_id = ANY($1::uuid[]))`,
+      [targetIds]
+    );
+    await client.query(`DELETE FROM verification_logs WHERE verifier_id = ANY($1::uuid[])`, [targetIds]);
+    await client.query(
+      `DELETE FROM credentials
+       WHERE holder_id = ANY($1::uuid[])
+          OR issuer_id = ANY($1::uuid[])
+          OR template_id IN (SELECT id FROM certificate_templates WHERE created_by = ANY($1::uuid[]))`,
+      [targetIds]
+    );
+    await client.query(`DELETE FROM certificate_templates WHERE created_by = ANY($1::uuid[])`, [targetIds]);
     const delRes = await client.query(
-      `DELETE FROM users u
-       USING roles r
-       WHERE u.role_id = r.id
-         AND r.role_name = $1
-         AND NOT EXISTS (SELECT 1 FROM certificate_templates ct WHERE ct.created_by = u.id)
-         AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.issuer_id = u.id OR c.holder_id = u.id)
-         AND NOT EXISTS (SELECT 1 FROM verification_logs vl WHERE vl.verifier_id = u.id)
-       RETURNING u.id`,
-      [roleName]
+      `DELETE FROM users WHERE id = ANY($1::uuid[]) RETURNING id`,
+      [targetIds]
     );
 
-    const deletedCount = delRes.rowCount || 0;
-    const skippedCount = Math.max(0, total - deletedCount);
-    return { deletedCount, skippedCount };
+    return { deletedCount: delRes.rowCount || 0, skippedCount: 0 };
   });
 }
 

@@ -347,6 +347,18 @@ async function revokeCredential(credentialId, reason, issuerUser) {
     notificationType: 'WARNING',
   });
 
+  const studentName = credential.credential_claims?.studentName || credential.holder_name || 'Student';
+  const rollNumber = credential.credential_claims?.rollNumber || 'N/A';
+  const adminIds = await userRepo.listActiveAdminIds();
+  for (const adminId of adminIds) {
+    await notificationRepo.createNotification({
+      userId: adminId,
+      title: 'Certificate Revoked',
+      message: `Certificate ${credential.credential_identifier} has been revoked for student ${studentName} (Roll No: ${rollNumber}).`,
+      notificationType: 'WARNING',
+    });
+  }
+
   await auditRepo.logEvent({
     userId: issuerUser.id,
     action: 'CREDENTIAL_REVOKED',

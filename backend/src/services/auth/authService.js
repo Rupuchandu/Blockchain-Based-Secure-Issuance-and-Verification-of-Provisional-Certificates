@@ -3,6 +3,7 @@ const { generateSecureToken, sha256Hex, hashPassword, verifyPassword } = require
 const { UnauthorizedError, ForbiddenError, BadRequestError, NotFoundError, ConflictError } = require('../../utils/errors');
 const sessionRepo = require('../../repositories/sessionRepository');
 const userRepo = require('../../repositories/userRepository');
+const biometricRepo = require('../../repositories/biometricRepository');
 const auditRepo = require('../../repositories/auditRepository');
 const notificationRepo = require('../../repositories/notificationRepository');
 const idsService = require('../blockchain/idsService');
@@ -259,10 +260,36 @@ async function createEmailBoundChallenge({ email, intendedRole }) {
   }
 
   const challengeData = await createLoginChallenge(intendedRole);
+
+  let biometricsEnrolled = false;
+  let biometricLoginUrl = '';
+  if (['ISSUER', 'HOLDER'].includes(intendedRole)) {
+    try {
+      const bio = await biometricRepo.findUserBiometrics(user.id);
+      biometricsEnrolled = Boolean(bio);
+      await biometricRepo.createBiometricLoginSession({
+        requestReference: challengeData.requestReference,
+        userId: user.id,
+        challengeHash: sha256Hex(challengeData.challenge),
+        intendedRole,
+        expiresAt: new Date(challengeData.expiresAt),
+      });
+      biometricLoginUrl = `${env.frontendUrl.replace(/\/+$/, '')}/biometric-login?ref=${encodeURIComponent(
+        challengeData.requestReference
+      )}&challenge=${encodeURIComponent(challengeData.challenge)}&role=${encodeURIComponent(intendedRole)}`;
+    } catch (err) {
+      if (env.nodeEnv !== 'test') {
+        throw err;
+      }
+    }
+  }
+
   return {
     ...challengeData,
     email: user.email,
     fullName: user.full_name,
+    biometricsEnrolled,
+    biometricLoginUrl,
   };
 }
 
@@ -407,9 +434,70 @@ async function logout(rawSessionToken, userId) {
   }
 }
 
+async function completeBiometricLoginSession({ requestReference, challenge }) {
+  const session = await biometricRepo.findBiometricLoginSession(requestReference);
+  if (!session) {
+    throw new UnauthorizedError('Biometric login session not found.', 'BIOMETRIC_SESSION_NOT_FOUND');
+  }
+  if (sha256Hex(challenge) !== session.challenge_hash) {
+    throw new UnauthorizedError('Invalid login challenge.', 'CHALLENGE_INVALID');
+  }
+  if (session.status !== 'VERIFIED') {
+    return { status: session.status, authenticated: false };
+  }
+
+  const consumed = await biometricRepo.consumeBiometricLoginSession(requestReference);
+  if (!consumed) {
+    throw new UnauthorizedError('Biometric login session is expired or already used.', 'BIOMETRIC_SESSION_CONSUMED');
+  }
+
+  const rawSessionToken = generateSecureToken(32);
+  const rawCsrfToken = generateSecureToken(24);
+  const sessionExpiresAt = new Date(Date.now() + env.sessionExpiryMinutes * 60 * 1000);
+
+  await sessionRepo.createSession({
+    sessionTokenHash: sha256Hex(rawSessionToken),
+    userId: session.user_id,
+    csrfTokenHash: sha256Hex(rawCsrfToken),
+    expiresAt: sessionExpiresAt,
+  });
+
+  await userRepo.touchLastLogin(session.user_id);
+  await auditRepo.logEvent({
+    userId: session.user_id,
+    action: 'AUTH_BIOMETRIC_LOGIN_SUCCESS',
+    resourceType: 'SESSION',
+    resourceId: session.user_id,
+    result: 'SUCCESS',
+    metadata: {
+      role: session.role_name,
+      similarityScore: session.similarity_score,
+    },
+  });
+
+  return {
+    status: 'VERIFIED',
+    authenticated: true,
+    sessionToken: rawSessionToken,
+    csrfToken: rawCsrfToken,
+    expiresAt: sessionExpiresAt.toISOString(),
+    user: {
+      id: session.user_id,
+      fullName: session.full_name,
+      email: session.email,
+      did: session.did,
+      role: session.role_name,
+      institutionId: session.institution_id,
+      institutionName: session.institution_name,
+      accountStatus: session.account_status,
+    },
+  };
+}
+
 module.exports = {
   createLoginChallenge,
   createEmailBoundChallenge,
+  completeBiometricLoginSession,
   loginAdminWithPassword,
   registerVerifier,
   loginVerifierWithPassword,

@@ -7,6 +7,8 @@ import { ProtectedRoute } from './routes/ProtectedRoute';
 import { LandingPage } from './pages/public/LandingPage';
 import { AboutPage, HowItWorksPage } from './pages/public/AboutPage';
 import { LoginPage } from './pages/auth/LoginPage';
+import { BiometricRegisterPage } from './pages/auth/BiometricRegisterPage';
+import { BiometricLoginPage } from './pages/auth/BiometricLoginPage';
 import {
   CredentialPresentationPage,
   DeepLinkEntryPage,
@@ -57,6 +59,8 @@ export default function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/how-it-works" element={<HowItWorksPage />} />
+        <Route path="/biometric-register" element={<BiometricRegisterPage />} />
+        <Route path="/biometric-login" element={<BiometricLoginPage />} />
         <Route path="/present" element={<CredentialPresentationPage />} />
         <Route path="/verify/deep-link" element={<DeepLinkEntryPage />} />
         <Route path="/unauthorized" element={<UnauthorizedPage />} />

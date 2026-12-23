@@ -268,10 +268,24 @@ const bulkCreateUsersSchema = z.object({
     .max(1000, 'Maximum 1000 users per bulk import.'),
 });
 
+const biometricRegisterSchema = z.object({
+  token: z.string().min(16, 'Registration token is required.'),
+  descriptor: z.array(z.number()).min(32).max(512),
+});
+
+const biometricLoginSchema = z.object({
+  requestReference: z.string().min(4),
+  challenge: z.string().min(16),
+  descriptor: z.array(z.number()).min(32).max(512),
+  sameDevice: z.boolean().optional().default(false),
+});
+
 module.exports = {
   challengeSchema,
   adminLoginSchema,
   checkEmailChallengeSchema,
+  biometricRegisterSchema,
+  biometricLoginSchema,
   verifierLoginSchema,
   verifierRegisterSchema,
   verifyProofSchema,

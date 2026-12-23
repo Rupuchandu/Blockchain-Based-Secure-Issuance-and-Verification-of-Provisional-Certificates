@@ -2,6 +2,7 @@ const { env } = require('../config/env');
 const { sendSuccess } = require('../utils/response');
 const { SESSION_COOKIE_NAME } = require('../middleware/authMiddleware');
 const authService = require('../services/auth/authService');
+const biometricService = require('../services/auth/biometricService');
 const userRepo = require('../repositories/userRepository');
 const { sha256Hex, generateSecureToken } = require('../utils/crypto');
 const sessionRepo = require('../repositories/sessionRepository');
@@ -145,9 +146,90 @@ async function logout(req, res, next) {
   }
 }
 
+async function getBiometricEnrollment(req, res, next) {
+  try {
+    const details = await biometricService.getEnrollmentTokenDetails(String(req.query.token || ''));
+    return sendSuccess(res, 200, 'Biometric enrollment token is valid.', details);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function registerBiometrics(req, res, next) {
+  try {
+    const result = await biometricService.registerFaceBiometrics(req.body);
+    return sendSuccess(res, 201, 'Face biometrics registered successfully. You can now sign in.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function verifyBiometricLogin(req, res, next) {
+  try {
+    const { requestReference, challenge, descriptor, sameDevice } = req.body;
+    const verification = await biometricService.verifyFaceForLoginSession({
+      requestReference,
+      challenge,
+      descriptor,
+    });
+
+    if (sameDevice) {
+      const sessionData = await authService.completeBiometricLoginSession({
+        requestReference,
+        challenge,
+      });
+      res.cookie(SESSION_COOKIE_NAME, sessionData.sessionToken, cookieOptions());
+      return sendSuccess(res, 200, 'Face biometrics matched. Authenticated successfully.', {
+        ...verification,
+        authenticated: true,
+        user: sessionData.user,
+        csrfToken: sessionData.csrfToken,
+        expiresAt: sessionData.expiresAt,
+      });
+    }
+
+    return sendSuccess(res, 200, 'Face biometrics matched. Completing login on your browser...', {
+      ...verification,
+      authenticated: false,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getBiometricLoginStatus(req, res, next) {
+  try {
+    const requestReference = String(req.query.requestReference || '');
+    const challenge = String(req.query.challenge || '');
+    const result = await authService.completeBiometricLoginSession({ requestReference, challenge });
+
+    if (result.authenticated) {
+      res.cookie(SESSION_COOKIE_NAME, result.sessionToken, cookieOptions());
+      return sendSuccess(res, 200, 'Face biometrics verified. Authenticated successfully.', {
+        status: 'VERIFIED',
+        authenticated: true,
+        user: result.user,
+        csrfToken: result.csrfToken,
+        expiresAt: result.expiresAt,
+      });
+    }
+
+    return sendSuccess(res, 200, 'Waiting for face biometric verification.', {
+      status: result.status,
+      authenticated: false,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   createChallenge,
   checkEmailChallenge,
+  getBiometricEnrollment,
+  registerBiometrics,
+  verifyBiometricLogin,
+  getBiometricLoginStatus,
   adminLogin,
   verifierRegister,
   verifierLogin,
