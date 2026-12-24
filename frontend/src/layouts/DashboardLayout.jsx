@@ -358,17 +358,29 @@ export function DashboardLayout() {
 
               {notifOpen && (
                 <div className="animate-toast absolute right-0 mt-2 w-80 bg-white border border-[#D6E5E0] rounded-[20px] shadow-elevated z-40 overflow-hidden">
-                  <div className="px-4 py-3 border-b border-[#D6E5E0] flex items-center justify-between">
+                  <div className="px-4 py-3 border-b border-[#D6E5E0] flex items-center justify-between gap-2">
                     <span className="font-display text-sm font-bold text-[#0D2B2C]">Notifications</span>
-                    {unreadCount > 0 && (
+                    <div className="flex items-center gap-2">
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllRead}
+                          className="text-xs font-semibold text-[#0B7A60] hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={handleMarkAllRead}
-                        className="text-xs font-semibold text-[#0B7A60] hover:underline"
+                        onClick={() => setNotifOpen(false)}
+                        aria-label="Close notifications"
+                        className="p-1 rounded-lg text-[#5F7A78] hover:text-[#0D2B2C] hover:bg-[#EEF5F2] transition"
                       >
-                        Mark all read
+                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
                       </button>
-                    )}
+                    </div>
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-[#D6E5E0]">
                     {notifications.length === 0 ? (

@@ -12,7 +12,6 @@ import { createTemplateWorkbook } from '../../utils/spreadsheetTemplate';
 const HOLDER_FIELDS = [
   { key: 'fullName', label: 'Full Name' },
   { key: 'email', label: 'Email' },
-  { key: 'password', label: 'Password' },
   { key: 'did', label: 'DID (Optional)' },
   { key: 'rollNumber', label: 'Roll Number' },
   { key: 'registrationNumber', label: 'Registration Number' },
@@ -21,6 +20,11 @@ const HOLDER_FIELDS = [
   { key: 'academicYear', label: 'Academic Year' },
   { key: 'graduationYear', label: 'Graduation Year' },
   { key: 'cgpa', label: 'CGPA' },
+];
+const PASSWORDLESS_STANDARD_FIELDS = [
+  { key: 'fullName', label: 'Full Name' },
+  { key: 'email', label: 'Email' },
+  { key: 'did', label: 'DID (Optional)' },
 ];
 const STANDARD_FIELDS = [
   { key: 'fullName', label: 'Full Name' },
@@ -94,6 +98,7 @@ function parseBulkRows(rows, roleName) {
 
 export function AdminUsersPage() {
   const [usersData, setUsersData] = useState({ items: [], total: 0, page: 1, limit: 10 });
+  const [pendingVerifiers, setPendingVerifiers] = useState([]);
   const [roles, setRoles] = useState([]);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
@@ -109,8 +114,7 @@ export function AdminUsersPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
 
   const [editTarget, setEditTarget] = useState(null);
-  const [editForm, setEditForm] = useState({ fullName: '', email: '', did: '', password: '' });
-  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editForm, setEditForm] = useState({ fullName: '', email: '', did: '' });
 
   const [roleModal, setRoleModal] = useState(null);
   const [statusModal, setStatusModal] = useState(null);
@@ -131,9 +135,14 @@ export function AdminUsersPage() {
       if (roleFilter) params.set('role', roleFilter);
       if (statusFilter) params.set('status', statusFilter);
 
-      const [uRes, rRes] = await Promise.all([api.get(`/users?${params}`), api.get('/users/roles')]);
+      const [uRes, rRes, pendingRes] = await Promise.all([
+        api.get(`/users?${params}`),
+        api.get('/users/roles'),
+        api.get('/users?role=VERIFIER&status=PENDING_APPROVAL&limit=50'),
+      ]);
       setUsersData(uRes.data);
       setRoles(rRes.data.items || []);
+      setPendingVerifiers(pendingRes.data.items || []);
     } catch (err) {
       setError(err.message || 'Unable to fetch users.');
     } finally {
@@ -153,10 +162,12 @@ export function AdminUsersPage() {
       const payload = {
         fullName: newUser.fullName.trim(),
         email: newUser.email.trim(),
-        password: newUser.password,
         did: newUser.did.trim() || null,
         roleName: newUser.roleName,
       };
+      if (newUser.roleName === 'ADMIN' || newUser.roleName === 'VERIFIER') {
+        payload.password = newUser.password;
+      }
       if (newUser.roleName === 'HOLDER') {
         payload.studentProfile = {
           rollNumber: newUser.rollNumber,
@@ -192,9 +203,7 @@ export function AdminUsersPage() {
       fullName: u.full_name || '',
       email: u.email || '',
       did: u.did || '',
-      password: '',
     });
-    setShowEditPassword(false);
   };
 
   const handleUpdateUser = async (e) => {
@@ -208,9 +217,6 @@ export function AdminUsersPage() {
         email: editForm.email.trim(),
         did: editForm.did.trim() || null,
       };
-      if (editForm.password) {
-        payload.password = editForm.password;
-      }
       await api.patch(`/users/${editTarget.id}`, payload);
       setEditTarget(null);
       setSuccess(`Updated account details for ${payload.fullName}.`);
@@ -261,7 +267,12 @@ export function AdminUsersPage() {
   };
 
   const downloadBulkTemplate = () => {
-    const fields = bulkRole === 'HOLDER' ? HOLDER_FIELDS : STANDARD_FIELDS;
+    const fields =
+    bulkRole === 'HOLDER'
+      ? HOLDER_FIELDS
+      : bulkRole === 'ISSUER'
+      ? PASSWORDLESS_STANDARD_FIELDS
+      : STANDARD_FIELDS;
     const workbook = createTemplateWorkbook(fields);
     const url = URL.createObjectURL(new Blob([workbook], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -330,6 +341,25 @@ export function AdminUsersPage() {
     }
   };
 
+  const handleVerifierDecision = async (verifierUser, decision) => {
+    setSubmitting(true);
+    setError('');
+    try {
+      const accountStatus = decision === 'APPROVE' ? 'ACTIVE' : 'REJECTED';
+      await api.patch(`/users/${verifierUser.id}/status`, { accountStatus });
+      setSuccess(
+        decision === 'APPROVE'
+          ? `Approved verifier account for ${verifierUser.full_name} (${verifierUser.email}).`
+          : `Rejected verifier account request for ${verifierUser.full_name} (${verifierUser.email}).`
+      );
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Unable to process verifier approval.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleDeleteUser = async () => {
     if (!deleteTarget) return;
     setSubmitting(true);
@@ -380,6 +410,65 @@ export function AdminUsersPage() {
 
       {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
       {success && <AlertBanner type="success" message={success} onDismiss={() => setSuccess('')} />}
+
+      {/* Pending Verifier Approvals */}
+      {pendingVerifiers.length > 0 && (
+        <div className="card-surface border border-[#F59E0B]/40 bg-[#FFFBEB]/60 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#0D2B2C]">
+                Pending Verifier Approval Requests ({pendingVerifiers.length})
+              </h2>
+              <p className="text-xs text-[#5F7A78]">
+                Approve or reject external verifier account requests. Only approved verifiers can sign in.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingVerifiers.map((v) => (
+              <div
+                key={v.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-[14px] border border-[#D6E5E0] bg-white p-3.5"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-sm text-[#0D2B2C]">{v.full_name}</span>
+                    {v.organization_name && (
+                      <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#EEF5F2] text-[#0D3B3D]">
+                        {v.organization_name}
+                      </span>
+                    )}
+                    <StatusBadge value={v.account_status} />
+                  </div>
+                  <p className="text-xs text-[#5F7A78]">{v.email}</p>
+                  {v.registration_notes && (
+                    <p className="text-xs text-[#5F7A78] italic">&ldquo;{v.registration_notes}&rdquo;</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleVerifierDecision(v, 'APPROVE')}
+                    className="pc-btn pc-btn-primary px-3.5 py-1.5 text-xs"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleVerifierDecision(v, 'REJECT')}
+                    className="pc-btn pc-btn-secondary px-3.5 py-1.5 text-xs text-[#C2401F]"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Role summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[18px]">
@@ -437,6 +526,8 @@ export function AdminUsersPage() {
           >
             <option value="">All Statuses</option>
             <option value="ACTIVE">ACTIVE</option>
+            <option value="PENDING_APPROVAL">PENDING APPROVAL</option>
+            <option value="REJECTED">REJECTED</option>
             <option value="INACTIVE">INACTIVE</option>
             <option value="SUSPENDED">SUSPENDED</option>
           </select>
@@ -513,7 +604,7 @@ export function AdminUsersPage() {
                   )}
                   <button
                     type="button"
-                    title="Edit user / reset password"
+                    title="Edit user"
                     aria-label={`Edit ${u.full_name}`}
                     onClick={() => openEditModal(u)}
                     className="text-[#0D3B3D] hover:text-[#0B7A60] p-1 rounded-md"
@@ -563,29 +654,6 @@ export function AdminUsersPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block mb-1.5">Password</label>
-              <div className="relative">
-                <input
-                  type={showNewPassword ? 'text' : 'password'}
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  value={newUser.password}
-                  onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                  placeholder="Minimum 8 characters"
-                  className="pc-input w-full px-3.5 py-2 pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword((prev) => !prev)}
-                  aria-label={showNewPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
-                >
-                  {showNewPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-            <div>
               <label className="block mb-1.5">Assigned Role</label>
               <select
                 value={newUser.roleName}
@@ -598,6 +666,35 @@ export function AdminUsersPage() {
                 <option value="ADMIN">ADMIN</option>
               </select>
             </div>
+            {(newUser.roleName === 'ADMIN' || newUser.roleName === 'VERIFIER') ? (
+              <div>
+                <label className="block mb-1.5">Password</label>
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={newUser.password}
+                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                    placeholder="Minimum 8 characters"
+                    className="pc-input w-full px-3.5 py-2 pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
+                  >
+                    {showNewPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center rounded-[12px] bg-[#EEF5F2] px-3.5 py-2 text-xs text-[#5F7A78]">
+                {newUser.roleName} accounts sign in with email and face biometric verification (registered on first login).
+              </div>
+            )}
           </div>
 
           <div>
@@ -698,7 +795,7 @@ export function AdminUsersPage() {
         </form>
       </Modal>
 
-      {/* Edit User / Set Password Modal */}
+      {/* Edit User Modal */}
       <Modal
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
@@ -725,31 +822,6 @@ export function AdminUsersPage() {
                 onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
                 className="pc-input w-full px-3.5 py-2"
               />
-            </div>
-          </div>
-
-          <div>
-            <label className="block mb-1.5">
-              New Password <span className="text-xs font-normal text-[#5F7A78]">(Optional — leave blank to keep current)</span>
-            </label>
-            <div className="relative">
-              <input
-                type={showEditPassword ? 'text' : 'password'}
-                minLength={8}
-                autoComplete="new-password"
-                value={editForm.password}
-                onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
-                placeholder="Minimum 8 characters"
-                className="pc-input w-full px-3.5 py-2 pr-10"
-              />
-              <button
-                type="button"
-                onClick={() => setShowEditPassword((prev) => !prev)}
-                aria-label={showEditPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
-              >
-                {showEditPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
-              </button>
             </div>
           </div>
 

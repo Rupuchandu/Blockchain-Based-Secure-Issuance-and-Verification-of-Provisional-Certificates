@@ -2,7 +2,16 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const { env } = require('../config/env');
 const { authenticateSession, validateRequest } = require('../middleware/authMiddleware');
-const { loginSchema, challengeSchema, verifyProofSchema, devWalletSignSchema } = require('../validators/schemas');
+const {
+  loginSchema,
+  verifierRegisterSchema,
+  biometricStatusSchema,
+  biometricRegisterSchema,
+  biometricVerifyLoginSchema,
+  challengeSchema,
+  verifyProofSchema,
+  devWalletSignSchema,
+} = require('../validators/schemas');
 const authController = require('../controllers/authController');
 
 const router = express.Router();
@@ -20,6 +29,10 @@ const authLimiter = rateLimit({
 });
 
 router.post('/login', authLimiter, validateRequest(loginSchema), authController.login);
+router.post('/verifier/register', authLimiter, validateRequest(verifierRegisterSchema), authController.registerVerifier);
+router.post('/biometric/status', authLimiter, validateRequest(biometricStatusSchema), authController.getBiometricStatus);
+router.post('/biometric/register', authLimiter, validateRequest(biometricRegisterSchema), authController.registerBiometric);
+router.post('/biometric/verify-login', authLimiter, validateRequest(biometricVerifyLoginSchema), authController.verifyBiometricLogin);
 router.post('/challenge', authLimiter, validateRequest(challengeSchema), authController.createChallenge);
 router.post('/verify-proof', authLimiter, validateRequest(verifyProofSchema), authController.verifyProof);
 

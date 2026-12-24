@@ -1,9 +1,10 @@
 const { env } = require('../../config/env');
-const { generateSecureToken, sha256Hex, verifyPassword } = require('../../utils/crypto');
+const { generateSecureToken, sha256Hex, verifyPassword, hashPassword, generateUniqueDid } = require('../../utils/crypto');
 const {
   UnauthorizedError,
   ForbiddenError,
   BadRequestError,
+  ConflictError,
   NotFoundError,
 } = require('../../utils/errors');
 const sessionRepo = require('../../repositories/sessionRepository');
@@ -101,6 +102,18 @@ async function verifyLoginProof({ challenge, requestReference, intendedRole, pre
       result: 'DENIED',
       metadata: { accountStatus: user.account_status },
     });
+    if (user.account_status === 'PENDING_APPROVAL') {
+      throw new ForbiddenError(
+        'Your verifier account request is pending administrator approval. You can sign in once an admin approves your request.',
+        'ACCOUNT_PENDING_APPROVAL'
+      );
+    }
+    if (user.account_status === 'REJECTED') {
+      throw new ForbiddenError(
+        'Your verifier account request was rejected by an administrator.',
+        'ACCOUNT_REJECTED'
+      );
+    }
     throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
   }
 
@@ -220,6 +233,13 @@ async function loginWithPassword({ email, password, intendedRole }) {
     );
   }
 
+  if (user.role_name === 'ISSUER' || user.role_name === 'HOLDER') {
+    throw new ForbiddenError(
+      'Issuer and Holder accounts must sign in using email and face biometric verification.',
+      'BIOMETRIC_AUTH_REQUIRED'
+    );
+  }
+
   if (user.account_status !== 'ACTIVE') {
     await auditRepo.logEvent({
       userId: user.id,
@@ -229,6 +249,18 @@ async function loginWithPassword({ email, password, intendedRole }) {
       result: 'DENIED',
       metadata: { accountStatus: user.account_status },
     });
+    if (user.account_status === 'PENDING_APPROVAL') {
+      throw new ForbiddenError(
+        'Your verifier account request is pending administrator approval. You can sign in once an admin approves your request.',
+        'ACCOUNT_PENDING_APPROVAL'
+      );
+    }
+    if (user.account_status === 'REJECTED') {
+      throw new ForbiddenError(
+        'Your verifier account request was rejected by an administrator.',
+        'ACCOUNT_REJECTED'
+      );
+    }
     throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
   }
 
@@ -289,8 +321,261 @@ async function loginWithPassword({ email, password, intendedRole }) {
   };
 }
 
+const FACE_MATCH_THRESHOLD = 0.48;
+const MIN_COSINE_SIMILARITY = 0.88;
+
+function vectorNorm(v) {
+  let sum = 0;
+  for (let i = 0; i < v.length; i += 1) {
+    const val = Number(v[i]);
+    sum += val * val;
+  }
+  return Math.sqrt(sum);
+}
+
+function normalizeVector(v) {
+  const norm = vectorNorm(v);
+  if (norm <= 0) return v.map(() => 0);
+  return v.map((val) => Number(val) / norm);
+}
+
+function euclideanDistance(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const diff = Number(a[i]) - Number(b[i]);
+    sum += diff * diff;
+  }
+  return Math.sqrt(sum);
+}
+
+function cosineSimilarity(a, b) {
+  let dot = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    dot += Number(a[i]) * Number(b[i]);
+  }
+  const denom = vectorNorm(a) * vectorNorm(b);
+  return denom > 0 ? dot / denom : 0;
+}
+
+async function resolveActiveBiometricUser(email, intendedRole) {
+  const user = await userRepo.findUserForLoginByEmail(email);
+  if (!user) {
+    await auditRepo.logEvent({
+      action: 'AUTH_LOGIN_FAILED',
+      resourceType: 'SESSION',
+      resourceId: email,
+      result: 'FAILURE',
+      metadata: { reason: 'User not found', intendedRole },
+    });
+    throw new UnauthorizedError('No account found for this email address.', 'USER_NOT_FOUND');
+  }
+
+  if (user.role_name !== intendedRole) {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_ROLE_MISMATCH',
+      resourceType: 'SESSION',
+      resourceId: user.id,
+      result: 'DENIED',
+      metadata: { intendedRole, actualRole: user.role_name },
+    });
+    throw new ForbiddenError(
+      `This account is registered as ${user.role_name}, not ${intendedRole}. Please select the correct portal role.`,
+      'ROLE_MISMATCH'
+    );
+  }
+
+  if (user.account_status !== 'ACTIVE') {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_ACCOUNT_INACTIVE',
+      resourceType: 'USER',
+      resourceId: user.id,
+      result: 'DENIED',
+      metadata: { accountStatus: user.account_status },
+    });
+    if (user.account_status === 'PENDING_APPROVAL') {
+      throw new ForbiddenError(
+        'Your verifier account request is pending administrator approval. You can sign in once an admin approves your request.',
+        'ACCOUNT_PENDING_APPROVAL'
+      );
+    }
+    if (user.account_status === 'REJECTED') {
+      throw new ForbiddenError(
+        'Your verifier account request was rejected by an administrator.',
+        'ACCOUNT_REJECTED'
+      );
+    }
+    throw new ForbiddenError('This account is currently deactivated or suspended.', 'ACCOUNT_INACTIVE');
+  }
+
+  return user;
+}
+
+async function checkBiometricStatus({ email, intendedRole }) {
+  const user = await resolveActiveBiometricUser(email, intendedRole);
+  const hasRegistered = Array.isArray(user.face_descriptor) && user.face_descriptor.length === 128;
+  return {
+    registered: hasRegistered,
+    fullName: user.full_name,
+    email: user.email,
+    role: user.role_name,
+  };
+}
+
+async function registerFaceBiometrics({ email, intendedRole, faceDescriptor }) {
+  const user = await resolveActiveBiometricUser(email, intendedRole);
+  if (Array.isArray(user.face_descriptor) && user.face_descriptor.length === 128) {
+    throw new BadRequestError(
+      'Face biometrics are already registered for this account.',
+      [],
+      'BIOMETRIC_ALREADY_REGISTERED'
+    );
+  }
+
+  await userRepo.saveFaceBiometrics(user.id, faceDescriptor);
+  await auditRepo.logEvent({
+    userId: user.id,
+    action: 'AUTH_BIOMETRIC_REGISTERED',
+    resourceType: 'USER',
+    resourceId: user.id,
+    result: 'SUCCESS',
+    metadata: { role: user.role_name },
+  });
+
+  return {
+    registered: true,
+    fullName: user.full_name,
+    email: user.email,
+    role: user.role_name,
+  };
+}
+
+async function verifyFaceBiometricLogin({ email, intendedRole, faceDescriptor }) {
+  const user = await resolveActiveBiometricUser(email, intendedRole);
+  if (!Array.isArray(user.face_descriptor) || user.face_descriptor.length !== 128) {
+    throw new ForbiddenError(
+      'Face biometrics are not registered for this account. Please register your face biometrics first.',
+      'BIOMETRIC_NOT_REGISTERED'
+    );
+  }
+
+  if (vectorNorm(faceDescriptor) < 0.5) {
+    throw new UnauthorizedError(
+      'Invalid face biometric capture. Please position your face clearly in front of the camera.',
+      'BIOMETRIC_INVALID'
+    );
+  }
+
+  const storedUnit = normalizeVector(user.face_descriptor);
+  const liveUnit = normalizeVector(faceDescriptor);
+  const distance = euclideanDistance(storedUnit, liveUnit);
+  const similarity = cosineSimilarity(storedUnit, liveUnit);
+  if (distance > FACE_MATCH_THRESHOLD || similarity < MIN_COSINE_SIMILARITY) {
+    await auditRepo.logEvent({
+      userId: user.id,
+      action: 'AUTH_LOGIN_FAILED',
+      resourceType: 'SESSION',
+      resourceId: user.id,
+      result: 'FAILURE',
+      metadata: {
+        reason: 'Face biometric mismatch',
+        distance: Number(distance.toFixed(4)),
+        similarity: Number(similarity.toFixed(4)),
+      },
+    });
+    throw new UnauthorizedError(
+      'Face does not match the registered biometrics for this account.',
+      'BIOMETRIC_MISMATCH'
+    );
+  }
+
+  const rawSessionToken = generateSecureToken(32);
+  const rawCsrfToken = generateSecureToken(24);
+  const sessionExpiresAt = new Date(Date.now() + env.sessionExpiryMinutes * 60 * 1000);
+
+  await sessionRepo.createSession({
+    sessionTokenHash: sha256Hex(rawSessionToken),
+    userId: user.id,
+    csrfTokenHash: sha256Hex(rawCsrfToken),
+    expiresAt: sessionExpiresAt,
+  });
+
+  await userRepo.touchLastLogin(user.id);
+  await auditRepo.logEvent({
+    userId: user.id,
+    action: 'AUTH_LOGIN_SUCCESS',
+    resourceType: 'SESSION',
+    resourceId: user.id,
+    result: 'SUCCESS',
+    metadata: { role: user.role_name, method: 'FACE_BIOMETRIC', distance: Number(distance.toFixed(4)) },
+  });
+
+  return {
+    sessionToken: rawSessionToken,
+    csrfToken: rawCsrfToken,
+    expiresAt: sessionExpiresAt.toISOString(),
+    user: {
+      id: user.id,
+      fullName: user.full_name,
+      email: user.email,
+      did: user.did,
+      role: user.role_name,
+      institutionId: user.institution_id,
+      institutionName: user.institution_name,
+      accountStatus: user.account_status,
+    },
+  };
+}
+
+async function registerVerifierAccount({ fullName, email, password, organizationName, registrationNotes }) {
+  const existing = await userRepo.findUserByEmail(email);
+  if (existing) {
+    if (existing.account_status === 'PENDING_APPROVAL') {
+      throw new ConflictError(
+        'A verifier account request for this email is already pending administrator approval.',
+        'VERIFIER_REQUEST_PENDING'
+      );
+    }
+    throw new ConflictError('An account with this email address already exists.', 'EMAIL_ALREADY_EXISTS');
+  }
+
+  const created = await userRepo.createUser({
+    fullName,
+    email,
+    passwordHash: hashPassword(password),
+    did: generateUniqueDid(),
+    roleName: 'VERIFIER',
+    institutionId: null,
+    accountStatus: 'PENDING_APPROVAL',
+    organizationName,
+    registrationNotes: registrationNotes || '',
+  });
+
+  await auditRepo.logEvent({
+    userId: created.id,
+    action: 'VERIFIER_REGISTRATION_REQUESTED',
+    resourceType: 'USER',
+    resourceId: created.id,
+    result: 'SUCCESS',
+    metadata: { email: created.email, organizationName },
+  });
+
+  return {
+    id: created.id,
+    fullName: created.full_name,
+    email: created.email,
+    organizationName: created.organization_name || organizationName,
+    accountStatus: created.account_status,
+  };
+}
+
 module.exports = {
   loginWithPassword,
+  registerVerifierAccount,
+  checkBiometricStatus,
+  registerFaceBiometrics,
+  verifyFaceBiometricLogin,
   createLoginChallenge,
   verifyLoginProof,
   signDevWalletPresentation,

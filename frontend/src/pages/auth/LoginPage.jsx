@@ -3,19 +3,22 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { ROLE_HOME_ROUTES, useAuth } from '../../context/AuthContext';
 import { AlertBanner } from '../../components/common/Toast';
+import { FaceBiometricAuth } from '../../components/auth/FaceBiometricAuth';
 import { IconCheck, IconEye, IconEyeOff, IconKey, IconShield } from '../../components/common/Icons';
+
+const BIOMETRIC_ROLES = new Set(['ISSUER', 'HOLDER']);
 
 const ROLE_OPTIONS = [
   { value: 'ADMIN', label: 'Admin', desc: 'Institution admin' },
-  { value: 'ISSUER', label: 'Issuer', desc: 'Exam cell issuer' },
-  { value: 'HOLDER', label: 'Holder', desc: 'Student portal' },
+  { value: 'ISSUER', label: 'Issuer', desc: 'Face biometric login' },
+  { value: 'HOLDER', label: 'Holder', desc: 'Face biometric login' },
   { value: 'VERIFIER', label: 'Verifier', desc: 'Credential verifier' },
 ];
 
 const SECURITY_FEATURES = [
   {
-    title: 'Email & Password Portal Access',
-    detail: 'Secure salted scrypt password authentication with HttpOnly session cookies for every role.',
+    title: 'Role-Adaptive Authentication',
+    detail: 'Face biometric verification for Issuers & Holders; credential sign-in for Admins & Verifiers.',
   },
   {
     title: 'BCovrin & Hyperledger Indy Trust',
@@ -46,9 +49,20 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [biometricStep, setBiometricStep] = useState('email'); // 'email' | 'register' | 'verify'
+  const [verifierRequestMode, setVerifierRequestMode] = useState(false);
+  const [verifierReqForm, setVerifierReqForm] = useState({
+    fullName: '',
+    organizationName: '',
+    email: '',
+    password: '',
+    registrationNotes: '',
+  });
+  const [infoMessage, setInfoMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const isBiometricRole = BIOMETRIC_ROLES.has(intendedRole);
   const nextUrl = searchParams.get('next');
 
   useEffect(() => {
@@ -60,17 +74,93 @@ export function LoginPage() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
+    setInfoMessage('');
     setLoading(true);
     try {
-      const res = await api.post('/auth/login', {
-        email: email.trim(),
-        password,
-        intendedRole,
-      });
-      establishSession(res.data);
-      navigate(getSafeRedirect(res.data.user.role, nextUrl), { replace: true });
+      if (isBiometricRole) {
+        const res = await api.post('/auth/biometric/status', {
+          email: email.trim(),
+          intendedRole,
+        });
+        if (res.data.registered) {
+          setBiometricStep('verify');
+        } else {
+          setInfoMessage('Face biometrics not registered yet. Please register your face biometrics first.');
+          setBiometricStep('register');
+        }
+      } else {
+        const res = await api.post('/auth/login', {
+          email: email.trim(),
+          password,
+          intendedRole,
+        });
+        establishSession(res.data);
+        navigate(getSafeRedirect(res.data.user.role, nextUrl), { replace: true });
+      }
     } catch (err) {
-      setError(err.message || 'Invalid email or password.');
+      setError(err.message || (isBiometricRole ? 'Unable to verify account.' : 'Invalid email or password.'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifierRequestSubmit = async (event) => {
+    event.preventDefault();
+    setError('');
+    setInfoMessage('');
+    setLoading(true);
+    try {
+      await api.post('/auth/verifier/register', {
+        fullName: verifierReqForm.fullName.trim(),
+        organizationName: verifierReqForm.organizationName.trim(),
+        email: verifierReqForm.email.trim(),
+        password: verifierReqForm.password,
+        registrationNotes: verifierReqForm.registrationNotes.trim(),
+      });
+      setInfoMessage(
+        'Verifier account request submitted! An administrator must approve your request before you can sign in.'
+      );
+      setEmail(verifierReqForm.email.trim());
+      setPassword('');
+      setVerifierReqForm({
+        fullName: '',
+        organizationName: '',
+        email: '',
+        password: '',
+        registrationNotes: '',
+      });
+      setVerifierRequestMode(false);
+    } catch (err) {
+      setError(err.message || 'Unable to submit verifier account request.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBiometricCapture = async (faceDescriptor) => {
+    setError('');
+    setInfoMessage('');
+    setLoading(true);
+    try {
+      if (biometricStep === 'register') {
+        await api.post('/auth/biometric/register', {
+          email: email.trim(),
+          intendedRole,
+          faceDescriptor,
+        });
+        setInfoMessage('Face biometrics registered! Now verify your face to sign in.');
+        setBiometricStep('verify');
+      } else {
+        const res = await api.post('/auth/biometric/verify-login', {
+          email: email.trim(),
+          intendedRole,
+          faceDescriptor,
+        });
+        establishSession(res.data);
+        navigate(getSafeRedirect(res.data.user.role, nextUrl), { replace: true });
+      }
+    } catch (err) {
+      setError(err.message || 'Biometric verification failed.');
     } finally {
       setLoading(false);
     }
@@ -164,93 +254,242 @@ export function LoginPage() {
               Welcome Back
             </h1>
             <p className="text-[15px] text-[#5F7A78] mt-1.5">
-              Select your portal role and sign in with your email and password.
+              {isBiometricRole
+                ? 'Select your portal role and sign in with your email and face biometrics.'
+                : 'Select your portal role and sign in with your email and password.'}
             </p>
           </div>
 
           {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
+          {infoMessage && <AlertBanner type="info" message={infoMessage} onDismiss={() => setInfoMessage('')} />}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {/* Role selection */}
-            <div>
-              <label className="block mb-2">Select Portal Role</label>
-              <div className="grid grid-cols-2 gap-2.5">
-                {ROLE_OPTIONS.map((role) => {
-                  const selected = intendedRole === role.value;
-                  return (
-                    <button
-                      key={role.value}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => {
-                        setIntendedRole(role.value);
-                        setError('');
-                      }}
-                      className={`p-3.5 rounded-[14px] border text-left transition-all duration-200 ${
-                        selected
-                          ? 'border-[#0D3B3D] bg-white shadow-card ring-2 ring-[#7FD8C4]'
-                          : 'border-[#D6E5E0] bg-white/75 hover:bg-white'
-                      }`}
-                    >
-                      <p className="font-display text-sm font-bold text-[#0D2B2C]">{role.label}</p>
-                      <p className="text-[11px] text-[#5F7A78] mt-0.5 line-clamp-1">{role.desc}</p>
-                    </button>
-                  );
-                })}
+          {isBiometricRole && biometricStep !== 'email' ? (
+            <FaceBiometricAuth
+              mode={biometricStep}
+              email={email.trim()}
+              intendedRole={intendedRole}
+              submitting={loading}
+              onCapture={handleBiometricCapture}
+              onBack={() => {
+                setBiometricStep('email');
+                setError('');
+                setInfoMessage('');
+              }}
+            />
+          ) : intendedRole === 'VERIFIER' && verifierRequestMode ? (
+            <form onSubmit={handleVerifierRequestSubmit} className="space-y-3.5">
+              <div className="rounded-[14px] border border-[#D6E5E0] bg-white p-4 space-y-3">
+                <div>
+                  <p className="font-display text-sm font-bold text-[#0D2B2C]">
+                    Request Verifier Account
+                  </p>
+                  <p className="text-xs text-[#5F7A78] mt-0.5">
+                    Submit your details for administrator approval. You can sign in once approved.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="ver-fullname" className="block mb-1">Full Name</label>
+                  <input
+                    id="ver-fullname"
+                    type="text"
+                    required
+                    minLength={2}
+                    value={verifierReqForm.fullName}
+                    onChange={(e) => setVerifierReqForm({ ...verifierReqForm, fullName: e.target.value })}
+                    placeholder="Priya Nair"
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="ver-org" className="block mb-1">Organization / Company</label>
+                  <input
+                    id="ver-org"
+                    type="text"
+                    required
+                    minLength={2}
+                    value={verifierReqForm.organizationName}
+                    onChange={(e) => setVerifierReqForm({ ...verifierReqForm, organizationName: e.target.value })}
+                    placeholder="TechCorp HR"
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="ver-email" className="block mb-1">Email Address</label>
+                  <input
+                    id="ver-email"
+                    type="email"
+                    required
+                    value={verifierReqForm.email}
+                    onChange={(e) => setVerifierReqForm({ ...verifierReqForm, email: e.target.value })}
+                    placeholder="verifier@company.com"
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="ver-password" className="block mb-1">Password</label>
+                  <input
+                    id="ver-password"
+                    type="password"
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    value={verifierReqForm.password}
+                    onChange={(e) => setVerifierReqForm({ ...verifierReqForm, password: e.target.value })}
+                    placeholder="Minimum 8 characters"
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="ver-notes" className="block mb-1">
+                    Verification Purpose <span className="text-xs font-normal text-[#5F7A78]">(Optional)</span>
+                  </label>
+                  <input
+                    id="ver-notes"
+                    type="text"
+                    value={verifierReqForm.registrationNotes}
+                    onChange={(e) => setVerifierReqForm({ ...verifierReqForm, registrationNotes: e.target.value })}
+                    placeholder="Background verification for campus hiring"
+                    className="pc-input w-full px-3.5 py-2"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label htmlFor="login-email" className="block mb-1.5">
-                Email Address
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@institution.edu"
-                className="pc-input w-full px-3.5 py-2.5"
-              />
-            </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="pc-btn pc-btn-coral w-full py-3.5 px-5 flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {loading ? 'Submitting Request...' : 'Submit Request for Admin Approval'}
+              </button>
 
-            <div>
-              <label htmlFor="login-password" className="block mb-1.5">
-                Password
-              </label>
-              <div className="relative">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setVerifierRequestMode(false);
+                  setError('');
+                }}
+                className="w-full py-2 text-xs font-semibold text-[#5F7A78] hover:text-[#0D2B2C] transition"
+              >
+                ← Back to Verifier Sign In
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* Role selection */}
+              <div>
+                <label className="block mb-2">Select Portal Role</label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {ROLE_OPTIONS.map((role) => {
+                    const selected = intendedRole === role.value;
+                    return (
+                      <button
+                        key={role.value}
+                        type="button"
+                        disabled={loading}
+                        onClick={() => {
+                          setIntendedRole(role.value);
+                          setBiometricStep('email');
+                          setVerifierRequestMode(false);
+                          setError('');
+                          setInfoMessage('');
+                        }}
+                        className={`p-3.5 rounded-[14px] border text-left transition-all duration-200 ${
+                          selected
+                            ? 'border-[#0D3B3D] bg-white shadow-card ring-2 ring-[#7FD8C4]'
+                            : 'border-[#D6E5E0] bg-white/75 hover:bg-white'
+                        }`}
+                      >
+                        <p className="font-display text-sm font-bold text-[#0D2B2C]">{role.label}</p>
+                        <p className="text-[11px] text-[#5F7A78] mt-0.5 line-clamp-1">{role.desc}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="login-email" className="block mb-1.5">
+                  Email Address
+                </label>
                 <input
-                  id="login-password"
-                  type={showPassword ? 'text' : 'password'}
+                  id="login-email"
+                  type="email"
                   required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Enter your password"
-                  className="pc-input w-full px-3.5 py-2.5 pr-10"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@institution.edu"
+                  className="pc-input w-full px-3.5 py-2.5"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
-                >
-                  {showPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
-                </button>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="pc-btn pc-btn-coral w-full py-3.5 px-5 flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              <IconKey className="w-4 h-4" />
-              {loading ? 'Signing In...' : `Sign In as ${intendedRole.charAt(0) + intendedRole.slice(1).toLowerCase()}`}
-            </button>
-          </form>
+              {!isBiometricRole && (
+                <div>
+                  <label htmlFor="login-password" className="block mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="Enter your password"
+                      className="pc-input w-full px-3.5 py-2.5 pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5F7A78] hover:text-[#0D2B2C]"
+                    >
+                      {showPassword ? <IconEyeOff className="w-4 h-4" /> : <IconEye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="pc-btn pc-btn-coral w-full py-3.5 px-5 flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <IconKey className="w-4 h-4" />
+                {loading
+                  ? isBiometricRole
+                    ? 'Checking Account...'
+                    : 'Signing In...'
+                  : isBiometricRole
+                  ? `Continue with Face Biometrics`
+                  : `Sign In as ${intendedRole.charAt(0) + intendedRole.slice(1).toLowerCase()}`}
+              </button>
+
+              {intendedRole === 'VERIFIER' && (
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setVerifierRequestMode(true);
+                      setError('');
+                      setInfoMessage('');
+                    }}
+                    className="text-xs font-semibold text-[#0D3B3D] hover:text-[#0B7A60] underline underline-offset-2"
+                  >
+                    Don&apos;t have verifier credentials? Request an account
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
         </div>
       </div>
     </div>

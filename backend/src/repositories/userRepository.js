@@ -4,6 +4,7 @@ async function findUserById(id) {
   const res = await query(
     `SELECT u.id, u.full_name, u.email, u.did, u.role_id, r.role_name, u.institution_id,
             i.institution_name, i.institution_code, i.issuer_did,
+            u.organization_name, u.registration_notes,
             u.account_status, u.created_at, u.updated_at, u.last_login_at
      FROM users u
      JOIN roles r ON r.id = u.role_id
@@ -40,13 +41,27 @@ async function findUserByEmail(email) {
 
 async function findUserForLoginByEmail(email) {
   const res = await query(
-    `SELECT u.id, u.full_name, u.email, u.did, u.password_hash, u.role_id, r.role_name, u.institution_id,
+    `SELECT u.id, u.full_name, u.email, u.did, u.password_hash, u.face_descriptor, u.face_registered_at,
+            u.role_id, r.role_name, u.institution_id,
             i.institution_name, u.account_status, u.archived_at, u.last_login_at
      FROM users u
      JOIN roles r ON r.id = u.role_id
      LEFT JOIN institutions i ON i.id = u.institution_id
      WHERE LOWER(u.email) = LOWER($1) AND u.archived_at IS NULL`,
     [email]
+  );
+  return res.rows[0] || null;
+}
+
+async function saveFaceBiometrics(userId, faceDescriptor) {
+  const res = await query(
+    `UPDATE users
+     SET face_descriptor = $2::jsonb,
+         face_registered_at = (NOW() AT TIME ZONE 'UTC'),
+         updated_at = (NOW() AT TIME ZONE 'UTC')
+     WHERE id = $1 AND archived_at IS NULL
+     RETURNING id, face_registered_at`,
+    [userId, JSON.stringify(faceDescriptor)]
   );
   return res.rows[0] || null;
 }
@@ -87,7 +102,8 @@ async function listUsers({ search = '', role = '', status = '', page = 1, limit 
   const listParams = [...params, limit, offset];
   const rowsRes = await query(
     `SELECT u.id, u.full_name, u.email, u.did, r.role_name, u.institution_id,
-            i.institution_name, u.account_status, u.created_at, u.updated_at, u.last_login_at,
+            i.institution_name, u.organization_name, u.registration_notes,
+            u.account_status, u.created_at, u.updated_at, u.last_login_at,
             sp.roll_number, sp.registration_number, sp.degree, sp.branch, sp.academic_year, sp.graduation_year, sp.cgpa
      FROM users u
      JOIN roles r ON r.id = u.role_id
@@ -120,7 +136,7 @@ async function listHolders() {
   return res.rows;
 }
 
-async function createUser({ fullName, email, passwordHash = null, did, roleName, institutionId, accountStatus = 'ACTIVE', studentProfile = null }) {
+async function createUser({ fullName, email, passwordHash = null, did, roleName, institutionId, accountStatus = 'ACTIVE', organizationName = null, registrationNotes = null, studentProfile = null }) {
   return withTransaction(async (client) => {
     const roleRes = await client.query(`SELECT id FROM roles WHERE role_name = $1`, [roleName]);
     if (roleRes.rows.length === 0) {
@@ -129,10 +145,10 @@ async function createUser({ fullName, email, passwordHash = null, did, roleName,
     const roleId = roleRes.rows[0].id;
 
     const userRes = await client.query(
-      `INSERT INTO users (full_name, email, password_hash, did, role_id, institution_id, account_status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO users (full_name, email, password_hash, did, role_id, institution_id, account_status, organization_name, registration_notes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id`,
-      [fullName, email, passwordHash || null, did || null, roleId, institutionId || null, accountStatus]
+      [fullName, email, passwordHash || null, did || null, roleId, institutionId || null, accountStatus, organizationName || null, registrationNotes || null]
     );
     const userId = userRes.rows[0].id;
 
@@ -265,7 +281,7 @@ async function createBulkUsers({ users, institutionId, createdBy }) {
   });
 }
 
-async function updateUser(id, { fullName, email, did, hasDid = false, passwordHash = null, institutionId }) {
+async function updateUser(id, { fullName, email, did, hasDid = false, institutionId }) {
   const sets = [`updated_at = (NOW() AT TIME ZONE 'UTC')`];
   const params = [id];
   let idx = 2;
@@ -281,10 +297,6 @@ async function updateUser(id, { fullName, email, did, hasDid = false, passwordHa
   if (hasDid) {
     sets.push(`did = $${idx++}`);
     params.push(did || null);
-  }
-  if (passwordHash) {
-    sets.push(`password_hash = $${idx++}`);
-    params.push(passwordHash);
   }
   if (institutionId !== undefined) {
     sets.push(`institution_id = $${idx++}`);
@@ -412,6 +424,7 @@ module.exports = {
   findUserByDidAndRole,
   findUserByEmail,
   findUserForLoginByEmail,
+  saveFaceBiometrics,
   listUsers,
   listHolders,
   createUser,

@@ -30,6 +30,52 @@ async function login(req, res, next) {
   }
 }
 
+async function registerVerifier(req, res, next) {
+  try {
+    const result = await authService.registerVerifierAccount(req.body);
+    return sendSuccess(
+      res,
+      201,
+      'Verifier account request submitted for administrator approval.',
+      { request: result }
+    );
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function getBiometricStatus(req, res, next) {
+  try {
+    const result = await authService.checkBiometricStatus(req.body);
+    return sendSuccess(res, 200, 'Biometric status retrieved.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function registerBiometric(req, res, next) {
+  try {
+    const result = await authService.registerFaceBiometrics(req.body);
+    return sendSuccess(res, 201, 'Face biometrics registered successfully.', result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function verifyBiometricLogin(req, res, next) {
+  try {
+    const result = await authService.verifyFaceBiometricLogin(req.body);
+    res.cookie(SESSION_COOKIE_NAME, result.sessionToken, cookieOptions());
+    return sendSuccess(res, 200, 'Face biometric verification succeeded.', {
+      user: result.user,
+      csrfToken: result.csrfToken,
+      expiresAt: result.expiresAt,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function createChallenge(req, res, next) {
   try {
     const result = await authService.createLoginChallenge(req.body.intendedRole);
@@ -136,6 +182,10 @@ async function logout(req, res, next) {
 
 module.exports = {
   login,
+  registerVerifier,
+  getBiometricStatus,
+  registerBiometric,
+  verifyBiometricLogin,
   createChallenge,
   verifyProof,
   devWalletSign,

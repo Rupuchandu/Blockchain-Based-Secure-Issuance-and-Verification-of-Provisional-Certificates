@@ -9,6 +9,8 @@ const STYLE_MAP = {
   SUCCESS: 'bg-[#DCF5EE] text-[#0B7A60] border-[#7FD8C4]/60',
 
   PENDING: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
+  PENDING_APPROVAL: 'bg-[#FEF3C7] text-[#B45309] border-[#F59E0B]/40',
+  REJECTED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   ISSUANCE_PENDING: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   DELIVERY_PENDING: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',
   SIMULATED: 'bg-[#FFE6DF] text-[#C2401F] border-[#FF6B4A]/35',

@@ -291,6 +291,14 @@ function createMockPool() {
 
     if (sql.includes('UPDATE users SET last_login_at')) return { rows: [] };
 
+    if (sql.includes('UPDATE users SET face_descriptor = $2::jsonb')) {
+      const u = state.users.find((x) => x.id === params[0] && !x.archived_at);
+      if (!u) return { rows: [] };
+      u.face_descriptor = JSON.parse(params[1]);
+      u.face_registered_at = new Date();
+      return { rows: [{ id: u.id, face_registered_at: u.face_registered_at }] };
+    }
+
     if (sql.includes('INSERT INTO sessions')) {
       const s = {
         id: nextUuid(),
@@ -458,11 +466,20 @@ function createMockPool() {
         role_name: roleEntry?.role_name || 'HOLDER',
         institution_id: params[5],
         account_status: params[6] || 'ACTIVE',
+        organization_name: params[7] || null,
+        registration_notes: params[8] || null,
         archived_at: null,
         created_at: new Date().toISOString(),
       };
       state.users.push(rec);
       return { rows: [rec] };
+    }
+
+    if (sql.startsWith('UPDATE users SET account_status = $2')) {
+      const u = state.users.find((x) => x.id === params[0] && !x.archived_at);
+      if (!u) return { rows: [] };
+      u.account_status = params[1];
+      return { rows: [{ id: u.id }] };
     }
 
     if (sql.startsWith('DELETE FROM users WHERE id = $1')) {
@@ -610,7 +627,39 @@ function createMockPool() {
 let app;
 let mockPool;
 
+const SAMPLE_FACE_DESCRIPTOR = Array.from({ length: 128 }, (_, i) => Number(((i % 10) * 0.05).toFixed(4)));
+
 async function loginAs(role, email) {
+  if (role === 'ISSUER' || role === 'HOLDER') {
+    const statusRes = await request(app).post('/api/v1/auth/biometric/status').send({
+      email,
+      intendedRole: role,
+    });
+    assert.equal(statusRes.status, 200);
+
+    if (!statusRes.body.data.registered) {
+      const regRes = await request(app).post('/api/v1/auth/biometric/register').send({
+        email,
+        intendedRole: role,
+        faceDescriptor: SAMPLE_FACE_DESCRIPTOR,
+      });
+      assert.equal(regRes.status, 201);
+    }
+
+    const verifyRes = await request(app).post('/api/v1/auth/biometric/verify-login').send({
+      email,
+      intendedRole: role,
+      faceDescriptor: SAMPLE_FACE_DESCRIPTOR,
+    });
+    assert.equal(verifyRes.status, 200);
+
+    return {
+      cookie: verifyRes.headers['set-cookie'],
+      csrfToken: verifyRes.body.data.csrfToken,
+      user: verifyRes.body.data.user,
+    };
+  }
+
   const loginRes = await request(app).post('/api/v1/auth/login').send({
     email,
     password: TEST_PASSWORD,
@@ -650,16 +699,26 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.equal(res.status, 401);
   });
 
-  it('authenticates all roles with email/password, optional DID, and deletes users cleanly', async () => {
+  it('authenticates Admin/Verifier with password, Issuer/Holder with face biometrics, and deletes users cleanly', async () => {
     const adminAuth = await loginAs('ADMIN', 'admin@nit.edu');
+    await loginAs('VERIFIER', 'verifier@techcorp.example');
 
-    // Wrong password rejected
+    // Wrong password rejected for Admin
     const badLogin = await request(app).post('/api/v1/auth/login').send({
       email: 'admin@nit.edu',
       password: 'WrongPassword!',
       intendedRole: 'ADMIN',
     });
     assert.equal(badLogin.status, 401);
+
+    // Password login rejected for Issuer/Holder
+    const issuerPasswordLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'issuer@nit.edu',
+      password: TEST_PASSWORD,
+      intendedRole: 'ISSUER',
+    });
+    assert.equal(issuerPasswordLogin.status, 403);
+    assert.equal(issuerPasswordLogin.body.error.code, 'BIOMETRIC_AUTH_REQUIRED');
 
     // Role mismatch rejected
     const mismatchLogin = await request(app).post('/api/v1/auth/login').send({
@@ -669,7 +728,7 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     });
     assert.equal(mismatchLogin.status, 403);
 
-    // Admin enrolls new user with NO DID and a password
+    // Admin enrolls new passwordless ISSUER with NO DID
     const createRes = await request(app)
       .post('/api/v1/users')
       .set('Cookie', adminAuth.cookie)
@@ -677,7 +736,6 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
       .send({
         fullName: 'Vamsi Issuer',
         email: 'vamsi.test@nit.edu',
-        password: 'NewUserPass!23',
         did: '',
         roleName: 'ISSUER',
       });
@@ -686,13 +744,36 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.ok(createdUser.did && createdUser.did.startsWith('did:indy:bcovrin:test:'));
     assert.equal(createdUser.password_hash, undefined);
 
-    // New user can log in with email & password
-    const newUserLogin = await request(app).post('/api/v1/auth/login').send({
+    // New Issuer checks biometric status -> not registered
+    const statusRes = await request(app).post('/api/v1/auth/biometric/status').send({
       email: 'vamsi.test@nit.edu',
-      password: 'NewUserPass!23',
       intendedRole: 'ISSUER',
     });
-    assert.equal(newUserLogin.status, 200);
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.body.data.registered, false);
+
+    // Register face biometrics, reject mismatched face, then sign in with matching face
+    const regRes = await request(app).post('/api/v1/auth/biometric/register').send({
+      email: 'vamsi.test@nit.edu',
+      intendedRole: 'ISSUER',
+      faceDescriptor: SAMPLE_FACE_DESCRIPTOR,
+    });
+    assert.equal(regRes.status, 201);
+
+    const badFaceRes = await request(app).post('/api/v1/auth/biometric/verify-login').send({
+      email: 'vamsi.test@nit.edu',
+      intendedRole: 'ISSUER',
+      faceDescriptor: Array.from({ length: 128 }, (_, i) => Number((((i + 3) % 10) * 0.05).toFixed(4))),
+    });
+    assert.equal(badFaceRes.status, 401);
+    assert.equal(badFaceRes.body.error.code, 'BIOMETRIC_MISMATCH');
+
+    const goodFaceRes = await request(app).post('/api/v1/auth/biometric/verify-login').send({
+      email: 'vamsi.test@nit.edu',
+      intendedRole: 'ISSUER',
+      faceDescriptor: SAMPLE_FACE_DESCRIPTOR,
+    });
+    assert.equal(goodFaceRes.status, 200);
 
     // Admin deletes the user and it is removed
     const deleteRes = await request(app)
@@ -701,12 +782,75 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
       .set('X-CSRF-Token', adminAuth.csrfToken);
     assert.equal(deleteRes.status, 200);
 
-    const deletedLogin = await request(app).post('/api/v1/auth/login').send({
+    const deletedStatus = await request(app).post('/api/v1/auth/biometric/status').send({
       email: 'vamsi.test@nit.edu',
-      password: 'NewUserPass!23',
       intendedRole: 'ISSUER',
     });
-    assert.equal(deletedLogin.status, 401);
+    assert.equal(deletedStatus.status, 401);
+  });
+
+  it('requires admin approval for self-registered verifiers before login', async () => {
+    const adminAuth = await loginAs('ADMIN', 'admin@nit.edu');
+
+    const reqRes = await request(app).post('/api/v1/auth/verifier/register').send({
+      fullName: 'External HR',
+      organizationName: 'Acme Corp',
+      email: 'hr@acme.example',
+      password: 'VerifierPass!23',
+      registrationNotes: 'Campus recruitment checks',
+    });
+    assert.equal(reqRes.status, 201);
+    assert.equal(reqRes.body.data.request.accountStatus, 'PENDING_APPROVAL');
+    const verifierId = reqRes.body.data.request.id;
+
+    // Blocked while pending approval
+    const pendingLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'hr@acme.example',
+      password: 'VerifierPass!23',
+      intendedRole: 'VERIFIER',
+    });
+    assert.equal(pendingLogin.status, 403);
+    assert.equal(pendingLogin.body.error.code, 'ACCOUNT_PENDING_APPROVAL');
+
+    // Admin approves
+    const approveRes = await request(app)
+      .patch(`/api/v1/users/${verifierId}/status`)
+      .set('Cookie', adminAuth.cookie)
+      .set('X-CSRF-Token', adminAuth.csrfToken)
+      .send({ accountStatus: 'ACTIVE' });
+    assert.equal(approveRes.status, 200);
+
+    // Approved verifier can now log in
+    const approvedLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'hr@acme.example',
+      password: 'VerifierPass!23',
+      intendedRole: 'VERIFIER',
+    });
+    assert.equal(approvedLogin.status, 200);
+
+    // Admin rejects another verifier request -> blocked
+    const req2 = await request(app).post('/api/v1/auth/verifier/register').send({
+      fullName: 'Blocked HR',
+      organizationName: 'Unknown Org',
+      email: 'blocked@unknown.example',
+      password: 'VerifierPass!23',
+    });
+    assert.equal(req2.status, 201);
+
+    const rejectRes = await request(app)
+      .patch(`/api/v1/users/${req2.body.data.request.id}/status`)
+      .set('Cookie', adminAuth.cookie)
+      .set('X-CSRF-Token', adminAuth.csrfToken)
+      .send({ accountStatus: 'REJECTED' });
+    assert.equal(rejectRes.status, 200);
+
+    const rejectedLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'blocked@unknown.example',
+      password: 'VerifierPass!23',
+      intendedRole: 'VERIFIER',
+    });
+    assert.equal(rejectedLogin.status, 403);
+    assert.equal(rejectedLogin.body.error.code, 'ACCOUNT_REJECTED');
   });
 
   it('prevents challenge replay attacks on passwordless login', async () => {

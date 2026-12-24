@@ -58,7 +58,7 @@ async function createUser(req, res, next) {
     }
 
     const { password, ...rest } = req.body;
-    const passwordHash = hashPassword(password);
+    const passwordHash = password ? hashPassword(password) : null;
 
     const user = await userRepo.createUser({
       ...rest,
@@ -200,7 +200,7 @@ async function createBulkUsers(req, res, next) {
           return {
             ...rest,
             did: resolveUserDid(rest.did, rest.roleName),
-            passwordHash: hashPassword(password),
+            passwordHash: password ? hashPassword(password) : null,
           };
         }),
         institutionId: preview.institutionId,
@@ -237,20 +237,14 @@ async function updateUser(req, res, next) {
     const resolvedDid = hasDid
       ? resolveUserDid(req.body.did, existing.role_name)
       : resolveUserDid(existing.did, existing.role_name);
-    const passwordHash = req.body.password ? hashPassword(req.body.password) : null;
     const updated = await userRepo.updateUser(req.params.id, {
       fullName: req.body.fullName,
       email: req.body.email,
       did: resolvedDid,
       hasDid: hasDid || !existing.did,
-      passwordHash,
       institutionId: req.body.institutionId,
     });
     if (!updated) throw new NotFoundError('User not found.');
-
-    if (passwordHash && req.params.id !== req.user.id) {
-      await sessionRepo.revokeAllUserSessions(updated.id);
-    }
 
     await auditRepo.logEvent({
       userId: req.user.id,
@@ -258,7 +252,7 @@ async function updateUser(req, res, next) {
       resourceType: 'USER',
       resourceId: updated.id,
       result: 'SUCCESS',
-      metadata: { passwordReset: Boolean(passwordHash) },
+      metadata: {},
     });
 
     return sendSuccess(res, 200, 'User updated successfully.', { user: updated });

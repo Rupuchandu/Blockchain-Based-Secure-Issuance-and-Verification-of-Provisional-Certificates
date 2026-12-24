@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@vladmandic/face-api": "^1.7.15",
     "fflate": "^0.8.4",
     "jsqr": "^1.4.0",
     "papaparse": "^5.7.2",

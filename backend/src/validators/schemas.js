@@ -1,6 +1,8 @@
 const { z } = require('zod');
 
 const roleEnum = z.enum(['ADMIN', 'ISSUER', 'HOLDER', 'VERIFIER']);
+const biometricRoleEnum = z.enum(['ISSUER', 'HOLDER']);
+const faceDescriptorSchema = z.array(z.number().finite()).length(128, 'Face descriptor must contain 128 numeric values.');
 const imageDataUrlSchema = z.string()
   .max(170000)
   .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/);
@@ -14,6 +16,31 @@ const loginSchema = z.object({
   email: z.string().trim().email().max(255),
   password: z.string().min(1).max(128),
   intendedRole: roleEnum.optional(),
+});
+
+const verifierRegisterSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name is required.').max(255),
+  email: z.string().trim().email().max(255),
+  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+  organizationName: z.string().trim().min(2, 'Organization name is required.').max(255),
+  registrationNotes: z.string().trim().max(500).optional().default(''),
+});
+
+const biometricStatusSchema = z.object({
+  email: z.string().trim().email().max(255),
+  intendedRole: biometricRoleEnum,
+});
+
+const biometricRegisterSchema = z.object({
+  email: z.string().trim().email().max(255),
+  intendedRole: biometricRoleEnum,
+  faceDescriptor: faceDescriptorSchema,
+});
+
+const biometricVerifyLoginSchema = z.object({
+  email: z.string().trim().email().max(255),
+  intendedRole: biometricRoleEnum,
+  faceDescriptor: faceDescriptorSchema,
 });
 
 const verifyProofSchema = z.object({
@@ -47,7 +74,10 @@ const coercedString = (schema) =>
 const createUserSchema = z.object({
   fullName: coercedString(z.string().trim().min(2).max(255)),
   email: z.string().trim().email().max(255),
-  password: coercedString(z.string().min(8, 'Password must be at least 8 characters.').max(128)),
+  password: z.preprocess(
+    (value) => (value === '' || value === null || value === undefined ? undefined : typeof value === 'number' || typeof value === 'bigint' ? String(value) : value),
+    z.string().min(8, 'Password must be at least 8 characters.').max(128).optional()
+  ),
   did: optionalDidSchema,
   roleName: roleEnum,
   institutionId: z.string().uuid().optional().nullable(),
@@ -61,6 +91,14 @@ const createUserSchema = z.object({
     graduationYear: z.coerce.number().int().min(1950).max(2100),
     cgpa: z.coerce.number().min(0).max(10),
   }).optional().nullable(),
+}).superRefine((val, ctx) => {
+  if ((val.roleName === 'ADMIN' || val.roleName === 'VERIFIER') && !val.password) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['password'],
+      message: 'Password must be at least 8 characters.',
+    });
+  }
 });
 
 const bulkUsersSchema = z.object({
@@ -71,7 +109,6 @@ const bulkUsersSchema = z.object({
 const updateUserSchema = z.object({
   fullName: z.string().trim().min(2).max(255).optional(),
   email: z.string().trim().email().max(255).optional(),
-  password: z.union([z.literal(''), z.string().min(8, 'Password must be at least 8 characters.').max(128)]).optional(),
   did: optionalDidSchema,
   institutionId: z.string().uuid().optional().nullable(),
 });
@@ -81,7 +118,7 @@ const updateUserRoleSchema = z.object({
 });
 
 const updateUserStatusSchema = z.object({
-  accountStatus: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']),
+  accountStatus: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED', 'PENDING_APPROVAL', 'REJECTED']),
 });
 
 const updateInstitutionSchema = z.object({
@@ -191,6 +228,10 @@ const createWalletProofRequestSchema = z.object({
 module.exports = {
   challengeSchema,
   loginSchema,
+  verifierRegisterSchema,
+  biometricStatusSchema,
+  biometricRegisterSchema,
+  biometricVerifyLoginSchema,
   verifyProofSchema,
   devWalletSignSchema,
   createUserSchema,
