@@ -63,6 +63,8 @@ async function authenticateSession(req, res, next) {
       expiresAt: session.expires_at,
     };
 
+    sessionRepo.touchSessionActivity(session.session_id).catch(() => {});
+
     return next();
   } catch (err) {
     return next(err);

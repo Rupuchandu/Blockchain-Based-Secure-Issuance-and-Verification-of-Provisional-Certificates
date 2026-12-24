@@ -170,7 +170,17 @@ export function DashboardLayout() {
 
   const isRouteActive = (item) => {
     if (item.end) return location.pathname === item.to;
-    return location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
+    const matches =
+      location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
+    if (!matches) return false;
+    // Prefer the most specific matching menu item (e.g., /issuer/templates/new over /issuer/templates)
+    const hasMoreSpecificMatch = menuItems.some(
+      (other) =>
+        other.to !== item.to &&
+        other.to.length > item.to.length &&
+        (location.pathname === other.to || location.pathname.startsWith(`${other.to}/`))
+    );
+    return !hasMoreSpecificMatch;
   };
 
   const renderNavLinks = (isDesktop = false) => {
@@ -374,11 +384,17 @@ export function DashboardLayout() {
                         type="button"
                         onClick={() => setNotifOpen(false)}
                         aria-label="Close notifications"
+<<<<<<< HEAD
                         className="p-1 rounded-lg text-[#5F7A78] hover:text-[#0D2B2C] hover:bg-[#EEF5F2] transition"
                       >
                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
                         </svg>
+=======
+                        className="text-[#5F7A78] hover:text-[#0D2B2C] hover:bg-[#EEF5F2] rounded-lg p-1 transition leading-none"
+                      >
+                        ✕
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
                       </button>
                     </div>
                   </div>

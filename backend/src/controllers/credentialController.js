@@ -1,6 +1,7 @@
 const { env } = require('../config/env');
 const { sendSuccess } = require('../utils/response');
 const { NotFoundError, ForbiddenError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const credentialRepo = require('../repositories/credentialRepository');
 const credentialService = require('../services/credentials/credentialService');
 const pdfService = require('../services/credentials/pdfService');
@@ -31,20 +32,35 @@ async function validateBulkIssue(req, res, next) {
 
 async function listCredentials(req, res, next) {
   try {
-    const { status = '', deliveryStatus = '', search = '', page = 1, limit = 10 } = req.query;
+    const {
+      status = '',
+      deliveryStatus = '',
+      search = '',
+      sortBy = 'created_at',
+      sortDir = 'desc',
+    } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 10, 50);
     const filters = {
       status,
       deliveryStatus,
       search,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
+      sortBy,
+      sortDir,
     };
 
     if (req.user.role === 'ISSUER') {
       filters.issuerId = req.user.id;
     } else if (req.user.role === 'HOLDER') {
       filters.holderId = req.user.id;
+<<<<<<< HEAD
       filters.excludeHolderDeleted = true;
+=======
+      filters.excludeRevoked = true;
+    } else if (req.user.role === 'ADMIN') {
+      filters.excludeRevoked = true;
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     }
 
     const data = await credentialRepo.listCredentials(filters);
@@ -58,9 +74,19 @@ function authorizeCredentialRead(credential, user) {
   if (!credential) {
     throw new NotFoundError('Credential not found.');
   }
-  if (user.role === 'ADMIN') return;
+  if (user.role === 'ADMIN') {
+    if (credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('This certificate has been revoked and removed from monitoring.');
+    }
+    return;
+  }
   if (user.role === 'ISSUER' && credential.issuer_id === user.id) return;
-  if (user.role === 'HOLDER' && credential.holder_id === user.id) return;
+  if (user.role === 'HOLDER' && credential.holder_id === user.id) {
+    if (credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('This certificate has been revoked and removed from your wallet.');
+    }
+    return;
+  }
   throw new ForbiddenError('You are not authorized to access this credential.');
 }
 
@@ -97,7 +123,20 @@ async function downloadCredentialPdf(req, res, next) {
     authorizeCredentialRead(credential, req.user);
 
     const verificationUrl = `${env.frontendUrl.replace(/\/+$/, '')}/verify/deep-link?id=${encodeURIComponent(credential.credential_identifier)}`;
-    const pdfBuffer = await pdfService.generateCertificatePdfBuffer(credential, verificationUrl);
+    let pdfBuffer = pdfService.readCertificatePdfFile(credential.pdf_storage_reference);
+
+    // If stored PDF exists, verify its SHA-256 matches the immutable database digest
+    if (pdfBuffer && credential.pdf_sha256_hash) {
+      const crypto = require('crypto');
+      const currentHash = crypto.createHash('sha256').update(pdfBuffer).digest('hex');
+      if (currentHash !== credential.pdf_sha256_hash) {
+        pdfBuffer = null;
+      }
+    }
+
+    if (!pdfBuffer) {
+      pdfBuffer = await pdfService.generateCertificatePdfBuffer(credential, verificationUrl);
+    }
 
     await auditRepo.logEvent({
       userId: req.user.id,
@@ -107,8 +146,9 @@ async function downloadCredentialPdf(req, res, next) {
       result: 'SUCCESS',
     });
 
+    const disposition = req.query.inline === '1' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${credential.credential_identifier}.pdf"`);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${credential.credential_identifier}.pdf"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(pdfBuffer);
   } catch (err) {

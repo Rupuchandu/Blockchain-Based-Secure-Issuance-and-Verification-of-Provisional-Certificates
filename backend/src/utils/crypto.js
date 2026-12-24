@@ -90,6 +90,7 @@ function timingSafeEqualHex(a, b) {
   return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
+<<<<<<< HEAD
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_COST = 16384;
 
@@ -117,6 +118,37 @@ function verifyPassword(password, storedHash) {
   } catch {
     return false;
   }
+=======
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (typeof password !== 'string' || typeof storedHash !== 'string') {
+    return false;
+  }
+  const parts = storedHash.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') {
+    return false;
+  }
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) {
+    return false;
+  }
+  const derivedHex = crypto.scryptSync(password, salt, 64).toString('hex');
+  return timingSafeEqualHex(derivedHex, expectedHex);
+}
+
+function generateUniqueDid(roleName = 'USER') {
+  const prefix = String(roleName || 'USER')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 3) || 'USR';
+  const randomPart = crypto.randomBytes(16).toString('base64url');
+  return `did:indy:bcovrin:test:${prefix}${randomPart}`;
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 }
 
 module.exports = {

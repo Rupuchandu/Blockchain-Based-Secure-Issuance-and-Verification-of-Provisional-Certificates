@@ -39,10 +39,16 @@ with their wallet. The API Guide does not document remote revocation, so real-mo
 reported as unsupported and is not recorded as successful.
 
 ### 2. Development Simulated Mode (`CREDENTIAL_INTEGRATION_MODE=development_mock`)
-Allowed ONLY when `NODE_ENV !== 'production'`. Uses ephemeral Node.js `crypto` Ed25519 keypairs to sign and verify challenge presentations and issued credentials locally. All outputs are explicitly tagged `simulated: true`.
+Allowed ONLY when `NODE_ENV !== 'production'`. Uses deterministic RFC 8410 Ed25519 keypairs derived from `SESSION_SECRET` and the entity DID so issued credentials remain cryptographically verifiable across local server restarts, while rejecting any mismatched or forged `publicKeyPem`. All outputs are explicitly tagged `simulated: true` and `operation_status: 'SIMULATED'`, and simulated operations are never represented as real BCovrin ledger transactions.
 
+<<<<<<< HEAD
 ## Validation status
 
 Automated tests mock IDS HTTP responses and do not send credentials or requests to e-IDStack.
 Live connectivity and ledger writes have not been tested; they require the environment variables
 above and a schema/credential definition provisioned in the e-IDStack tenant.
+=======
+## External Integration Prerequisites
+- No external IDS REST agent URL or `IDS_API_KEY` is configured in this local development workspace.
+- Live BCovrin ledger writes require configuring the environment variables above against an active Hyperledger Indy / Aries-compatible IDS agent.
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5

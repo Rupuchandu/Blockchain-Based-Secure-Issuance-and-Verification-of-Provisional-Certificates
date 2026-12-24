@@ -13,6 +13,7 @@ function getPool() {
       max: env.dbPoolMax,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
+      options: '-c timezone=UTC',
       ssl: env.dbSsl ? { rejectUnauthorized: false } : false,
     });
 

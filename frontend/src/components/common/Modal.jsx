@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import React, { useEffect } from 'react';
+=======
+import React from 'react';
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 import { createPortal } from 'react-dom';
 
 export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' }) {
@@ -14,18 +18,28 @@ export function Modal({ open, onClose, title, children, maxWidth = 'max-w-lg' })
   }, [open]);
 
   if (!open) return null;
+<<<<<<< HEAD
 
   return createPortal(
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-[#0D2B2C]/60 p-4 backdrop-blur-sm"
+=======
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+<<<<<<< HEAD
         className={`animate-toast w-full ${maxWidth} bg-white rounded-[22px] border border-[#D6E5E0] shadow-elevated overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
+=======
+        className={`animate-toast pointer-events-auto w-full ${maxWidth} bg-white rounded-[22px] border border-[#D6E5E0] shadow-elevated overflow-hidden`}
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#D6E5E0]">
           <h3 id="modal-title" className="font-display text-[17px] font-bold text-[#0D2B2C]">

@@ -12,20 +12,32 @@ function isMockModeAllowed() {
   return env.nodeEnv !== 'production' && env.credentialIntegrationMode === 'development_mock';
 }
 
+<<<<<<< HEAD
 function isAuthMockModeAllowed() {
   return env.nodeEnv !== 'production' && env.authIntegrationMode === 'development_mock';
 }
+=======
+// RFC 8410 PKCS#8 DER prefix for a 32-byte raw Ed25519 private key seed.
+const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
 function getOrCreateDevKeyPair(did) {
   if (!isMockModeAllowed() && !isAuthMockModeAllowed()) {
     throw new ServiceUnavailableError('Development mock keypair is disabled outside development_mock mode.');
   }
-  if (!devKeyStore.has(did)) {
-    // Deterministic dev-only seed from DID + runtime session secret so dev restarts remain consistent within local env
-    const keyPair = crypto.generateKeyPairSync('ed25519');
-    devKeyStore.set(did, keyPair);
+  const cacheKey = `${sha256Hex(env.sessionSecret).slice(0, 16)}:${did}`;
+  if (!devKeyStore.has(cacheKey)) {
+    // Deterministic dev-only seed from DID + runtime session secret so dev restarts preserve verifiability.
+    const seed = crypto
+      .createHash('sha256')
+      .update(`${env.sessionSecret}:certverify-dev-ed25519:${did}`, 'utf8')
+      .digest();
+    const pkcs8Der = Buffer.concat([ED25519_PKCS8_PREFIX, seed]);
+    const privateKey = crypto.createPrivateKey({ key: pkcs8Der, format: 'der', type: 'pkcs8' });
+    const publicKey = crypto.createPublicKey(privateKey);
+    devKeyStore.set(cacheKey, { privateKey, publicKey });
   }
-  return devKeyStore.get(did);
+  return devKeyStore.get(cacheKey);
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
@@ -381,13 +393,14 @@ class IdsBlockchainService {
 
       try {
         const keyPair = getOrCreateDevKeyPair(holderDid);
-        const pubKey = proof.publicKeyPem
-          ? crypto.createPublicKey(proof.publicKeyPem)
-          : keyPair.publicKey;
+        const expectedPubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' });
+        if (proof.publicKeyPem && proof.publicKeyPem !== expectedPubPem) {
+          return { valid: false, reason: 'Presentation public key does not match enrolled DID key.' };
+        }
         const verified = crypto.verify(
           null,
           Buffer.from(canonicalStringify(unsignedPayload), 'utf8'),
-          pubKey,
+          keyPair.publicKey,
           Buffer.from(proof.signatureValue, 'base64')
         );
         if (!verified) {
@@ -598,13 +611,15 @@ class IdsBlockchainService {
       let signatureValid = false;
       try {
         const keyPair = getOrCreateDevKeyPair(effectiveIssuerDid);
-        const pubKey = proof.publicKeyPem ? crypto.createPublicKey(proof.publicKeyPem) : keyPair.publicKey;
-        signatureValid = crypto.verify(
-          null,
-          Buffer.from(canonicalStringify(signedEnvelope), 'utf8'),
-          pubKey,
-          Buffer.from(proof.signatureValue, 'base64')
-        );
+        const expectedPubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' });
+        if (!proof.publicKeyPem || proof.publicKeyPem === expectedPubPem) {
+          signatureValid = crypto.verify(
+            null,
+            Buffer.from(canonicalStringify(signedEnvelope), 'utf8'),
+            keyPair.publicKey,
+            Buffer.from(proof.signatureValue, 'base64')
+          );
+        }
       } catch {
         signatureValid = false;
       }

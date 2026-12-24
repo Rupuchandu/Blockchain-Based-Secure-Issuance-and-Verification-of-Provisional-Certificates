@@ -32,8 +32,13 @@ async function listUserNotifications(userId, limit = 20) {
 async function markAsRead(id, userId) {
   const res = await query(
     `UPDATE notifications
+<<<<<<< HEAD
      SET is_read = TRUE
      WHERE id = $1 AND user_id = $2 AND archived_at IS NULL
+=======
+     SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+     WHERE id = $1 AND user_id = $2
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
      RETURNING *`,
     [id, userId]
   );
@@ -43,6 +48,7 @@ async function markAsRead(id, userId) {
 async function markAllAsRead(userId) {
   await query(
     `UPDATE notifications
+<<<<<<< HEAD
      SET is_read = TRUE
      WHERE user_id = $1 AND is_read = FALSE AND archived_at IS NULL`,
     [userId]
@@ -57,6 +63,12 @@ async function archiveNotification(id, userId) {
     [id, userId]
   );
   return res.rows[0] || null;
+=======
+     SET is_read = TRUE, read_at = COALESCE(read_at, NOW())
+     WHERE user_id = $1 AND is_read = FALSE`,
+    [userId]
+  );
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 }
 
 module.exports = {

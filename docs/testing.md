@@ -5,22 +5,27 @@
 1. `securityAndCrypto.test.js`
    - Canonical JSON deterministic SHA-256 digest generation.
    - Tampering detection on modified academic claims.
-   - High-entropy token generation.
+   - High-entropy opaque token generation.
    - Server-side RBAC permission matrix enforcement across `ADMIN`, `ISSUER`, `HOLDER`, and `VERIFIER`.
+   - Safe pagination parameter parsing (`parsePagination`).
 
 2. `apiIntegration.test.js` (Supertest + Stateful In-Memory PostgreSQL Query Stub)
    - `GET /api/v1/health` availability check.
    - Unauthenticated access rejection (`401`).
    - Challenge replay attack prevention (`401` on second use).
    - CSRF header enforcement (`403`) and cross-role RBAC denials (`403`).
-   - End-to-end flow: Issuer issues credential -> Holder shares deep link -> Verifier validates (`VALID`) -> Holder downloads PDF (`application/pdf`) & Verifier PDF download blocked (`403`) -> Tampered claim verification triggers `INVALID_TAMPERED` -> Issuer revokes credential -> Verifier re-verifies (`INVALID_REVOKED`) -> Admin retrieves logged failure in `/api/v1/logs/failed-verifications`.
+   - Full issuance → holder share → verifier `VALID` → revocation → `INVALID_REVOKED` → admin failed verification log → PDF download (`403` for verifier) → tampered claim (`INVALID_TAMPERED`) → session restore/CSRF rotation → logout flow.
+   - Forged `publicKeyPem` rejection (`INVALID_INVALID_PROOF`) and unknown credential handling (`INVALID_NOT_FOUND`).
 
-## Commands
+3. `livePostgresSmoke.js` (Live PostgreSQL 18 E2E Smoke Script)
+   - Readiness check against live `certverify` database.
+   - Passwordless DID login across all 4 roles.
+   - Certificate issuance, PDF download, deep-link share creation, verification (`VALID`), and `audit_logs` immutability trigger verification.
 
-```bash
+## Commands (Windows PowerShell)
+
+```powershell
 npm test
-npm run test:frontend
+node backend/tests/livePostgresSmoke.js
+npm run build
 ```
-
-## Scope Note
-Local tests execute against a stateful in-memory `pg` pool stub because PostgreSQL is not installed on the current host machine. Live PostgreSQL integration tests require running `npm run db:migrate && npm run db:seed:dev` against a PostgreSQL 15+ instance.

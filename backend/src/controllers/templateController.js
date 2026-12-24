@@ -1,18 +1,22 @@
+const { env } = require('../config/env');
 const { sendSuccess } = require('../utils/response');
-const { NotFoundError, BadRequestError, ForbiddenError } = require('../utils/errors');
+const { NotFoundError, BadRequestError, ForbiddenError, ConflictError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const templateRepo = require('../repositories/templateRepository');
 const userRepo = require('../repositories/userRepository');
 const auditRepo = require('../repositories/auditRepository');
+const pdfService = require('../services/credentials/pdfService');
 
 async function listTemplates(req, res, next) {
   try {
-    const { search = '', status = '', page = 1, limit = 20 } = req.query;
+    const { search = '', status = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 20, 50);
     const data = await templateRepo.listTemplates({
       institutionId: req.user.institutionId,
       search,
       status,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Certificate templates retrieved successfully.', data);
   } catch (err) {
@@ -150,6 +154,7 @@ async function deleteTemplate(req, res, next) {
       throw new ForbiddenError('You cannot delete templates from another institution.');
     }
 
+<<<<<<< HEAD
     const deleted = await templateRepo.deleteTemplate(existing.id);
     if (!deleted) throw new NotFoundError('Certificate template not found.');
 
@@ -163,6 +168,86 @@ async function deleteTemplate(req, res, next) {
     });
 
     return sendSuccess(res, 200, 'Certificate template deleted successfully.', { template: deleted });
+=======
+    const usageCount = await templateRepo.countCredentialsUsingTemplate(existing.id);
+    if (usageCount > 0) {
+      throw new ConflictError(
+        `Template cannot be deleted because ${usageCount} issued credential(s) reference it. Archive it instead.`,
+        'TEMPLATE_IN_USE'
+      );
+    }
+
+    const deleted = await templateRepo.deleteUnusedTemplate(existing.id);
+    await auditRepo.logEvent({
+      userId: req.user.id,
+      action: 'TEMPLATE_DELETED',
+      resourceType: 'TEMPLATE',
+      resourceId: existing.id,
+      result: 'SUCCESS',
+      metadata: { templateName: deleted?.template_name || existing.template_name },
+    });
+
+    return sendSuccess(res, 200, 'Unused certificate template deleted successfully.', { deleted });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function previewTemplatePdf(req, res, next) {
+  try {
+    const template = await templateRepo.findTemplateById(req.params.id);
+    if (!template) throw new NotFoundError('Certificate template not found.');
+    if (req.user.institutionId && template.institution_id !== req.user.institutionId) {
+      throw new ForbiddenError('Template belongs to another institution.');
+    }
+
+    const institution = await userRepo.getInstitutionById(template.institution_id);
+    const cfg = template.template_configuration || {};
+    const sample = req.body || {};
+
+    const previewCredential = {
+      credential_identifier: 'PC-PREVIEW-DRAFT',
+      pc_number: sample.pcNumber || 'PREVIEW',
+      barcode_value: 'PC-PREVIEW-DRAFT',
+      credential_hash: 'preview_not_issued_yet',
+      issued_at: sample.issueDate ? new Date(sample.issueDate) : new Date(),
+      medium_of_instruction: sample.mediumOfInstruction || 'English',
+      institution_name: institution?.institution_name || template.institution_name,
+      institution_address: institution?.address || '',
+      pincode: institution?.pincode || '',
+      autonomous_status: institution?.autonomous_status || '(AUTONOMOUS)',
+      accreditation_info: institution?.accreditation_info || '',
+      affiliated_university: institution?.affiliated_university || '',
+      logo_reference: institution?.logo_reference || '',
+      emblem_reference: institution?.emblem_reference || '',
+      controller_signature_reference: institution?.controller_signature_reference || '',
+      principal_signature_reference: institution?.principal_signature_reference || '',
+      official_seal_left_reference: institution?.official_seal_left_reference || '',
+      official_seal_right_reference: institution?.official_seal_right_reference || '',
+      template_snapshot: {
+        ...cfg,
+        institutionName: cfg.institutionName || institution?.institution_name || '',
+        autonomousStatus: cfg.autonomousStatus ?? institution?.autonomous_status ?? '(AUTONOMOUS)',
+        accreditationInfo: cfg.accreditationInfo || institution?.accreditation_info || '',
+        affiliatedUniversity: cfg.affiliatedUniversity || institution?.affiliated_university || '',
+        institutionAddress: cfg.institutionAddress || institution?.address || '',
+        pincode: cfg.pincode || institution?.pincode || '',
+      },
+      credential_claims: {
+        ...sample,
+        institutionName: institution?.institution_name || cfg.institutionName || template.institution_name,
+        aadhaarMasked: sample.aadhaarMasked ? pdfService.maskAadhaar(sample.aadhaarMasked) : '',
+      },
+    };
+
+    const verificationUrl = `${env.frontendUrl.replace(/\/+$/, '')}/verify/deep-link?id=PC-PREVIEW-DRAFT`;
+    const pdfBuffer = await pdfService.generateCertificatePdfBuffer(previewCredential, verificationUrl, { isPreview: true });
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="certificate-preview.pdf"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(pdfBuffer);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
   } catch (err) {
     return next(err);
   }
@@ -176,4 +261,8 @@ module.exports = {
   duplicateTemplate,
   archiveTemplate,
   deleteTemplate,
+<<<<<<< HEAD
+=======
+  previewTemplatePdf,
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 };

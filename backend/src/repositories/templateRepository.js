@@ -88,7 +88,7 @@ async function updateTemplate(id, { templateName, description, templateConfigura
          template_configuration = COALESCE($4, template_configuration),
          status = COALESCE($5, status),
          version = version + 1,
-         updated_at = (NOW() AT TIME ZONE 'UTC')
+         updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [
@@ -119,7 +119,7 @@ async function duplicateTemplate(id, createdBy) {
 async function archiveTemplate(id) {
   const res = await query(
     `UPDATE certificate_templates
-     SET status = 'ARCHIVED', updated_at = (NOW() AT TIME ZONE 'UTC')
+     SET status = 'ARCHIVED', updated_at = NOW()
      WHERE id = $1
      RETURNING id`,
     [id]
@@ -128,6 +128,7 @@ async function archiveTemplate(id) {
   return findTemplateById(id);
 }
 
+<<<<<<< HEAD
 async function deleteTemplate(id) {
   return withTransaction(async (client) => {
     await client.query('SAVEPOINT try_hard_delete_template');
@@ -156,6 +157,22 @@ async function deleteTemplate(id) {
       return { ...hideRes.rows[0], deletedMode: 'ARCHIVED' };
     }
   });
+=======
+async function countCredentialsUsingTemplate(templateId) {
+  const res = await query(
+    `SELECT COUNT(*)::int AS count FROM credentials WHERE template_id = $1`,
+    [templateId]
+  );
+  return res.rows[0]?.count || 0;
+}
+
+async function deleteUnusedTemplate(id) {
+  const res = await query(
+    `DELETE FROM certificate_templates WHERE id = $1 RETURNING id, template_name`,
+    [id]
+  );
+  return res.rows[0] || null;
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 }
 
 module.exports = {
@@ -165,5 +182,10 @@ module.exports = {
   updateTemplate,
   duplicateTemplate,
   archiveTemplate,
+<<<<<<< HEAD
   deleteTemplate,
+=======
+  countCredentialsUsingTemplate,
+  deleteUnusedTemplate,
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 };

@@ -3,10 +3,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import { ROLE_HOME_ROUTES, useAuth } from '../../context/AuthContext';
 import { AlertBanner } from '../../components/common/Toast';
+<<<<<<< HEAD
 import { FaceBiometricAuth } from '../../components/auth/FaceBiometricAuth';
 import { IconCheck, IconEye, IconEyeOff, IconKey, IconShield } from '../../components/common/Icons';
 
 const BIOMETRIC_ROLES = new Set(['ISSUER', 'HOLDER']);
+=======
+import { FaceCaptureScanner } from '../../components/auth/FaceCaptureScanner';
+import { IconCheck, IconKey, IconShield } from '../../components/common/Icons';
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
 const ROLE_OPTIONS = [
   { value: 'ADMIN', label: 'Admin', desc: 'Institution admin' },
@@ -30,18 +35,34 @@ const SECURITY_FEATURES = [
   },
 ];
 
+<<<<<<< HEAD
 function getSafeRedirect(role, nextUrl) {
   const fallback = ROLE_HOME_ROUTES[role] || '/';
   if (!nextUrl || !nextUrl.startsWith('/')) return fallback;
   const rolePrefix = `/${String(role || '').toLowerCase()}`;
   return nextUrl.startsWith(rolePrefix) ? nextUrl : fallback;
 }
+=======
+const INITIAL_VERIFIER_FORM = {
+  fullName: '',
+  email: '',
+  mobileNumber: '',
+  organizationName: '',
+  organizationType: '',
+  designation: '',
+  organizationAddress: '',
+  organizationWebsite: '',
+  password: '',
+  confirmPassword: '',
+};
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { establishSession, isAuthenticated, user } = useAuth();
 
+<<<<<<< HEAD
   const initialRole = searchParams.get('role')?.toUpperCase();
   const [intendedRole, setIntendedRole] = useState(
     ROLE_OPTIONS.some((r) => r.value === initialRole) ? initialRole : 'ADMIN'
@@ -59,6 +80,17 @@ export function LoginPage() {
     registrationNotes: '',
   });
   const [infoMessage, setInfoMessage] = useState('');
+=======
+  const [intendedRole, setIntendedRole] = useState(searchParams.get('role')?.toUpperCase() || 'ADMIN');
+  const [step, setStep] = useState('select'); // select | proof | verifying
+  const [verifierMode, setVerifierMode] = useState('login'); // login | register
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [verifierForm, setVerifierForm] = useState(INITIAL_VERIFIER_FORM);
+  const [challengeData, setChallengeData] = useState(null);
+  const [qrUrl, setQrUrl] = useState('');
+  const [showFaceScanner, setShowFaceScanner] = useState(false);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -71,12 +103,42 @@ export function LoginPage() {
     }
   }, [isAuthenticated, user, navigate, nextUrl]);
 
+<<<<<<< HEAD
   const handleSubmit = async (event) => {
     event.preventDefault();
+=======
+  const resetLoginFlow = () => {
+    setStep('select');
+    setVerifierMode('login');
+    setEmail('');
+    setPassword('');
+    setVerifierForm(INITIAL_VERIFIER_FORM);
+    setChallengeData(null);
+    setQrUrl('');
+    setShowFaceScanner(false);
+    setError('');
+    setSuccess('');
+  };
+
+  const handleProceedToProof = () => {
+    setError('');
+    setSuccess('');
+    setChallengeData(null);
+    setQrUrl('');
+    setShowFaceScanner(false);
+    setVerifierMode('login');
+    setStep('proof');
+  };
+
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     setError('');
     setInfoMessage('');
     setLoading(true);
+    setStep('verifying');
     try {
+<<<<<<< HEAD
       if (isBiometricRole) {
         const res = await api.post('/auth/biometric/status', {
           email: email.trim(),
@@ -119,6 +181,109 @@ export function LoginPage() {
       });
       setInfoMessage(
         'Verifier account request submitted! An administrator must approve your request before you can sign in.'
+=======
+      const res = await api.post('/auth/admin-login', {
+        email: email.trim(),
+        password,
+      });
+      establishSession(res.data);
+      setSuccess('Admin authenticated. Redirecting...');
+      navigate(getSafeRedirect(res.data.user.role), { replace: true });
+    } catch (err) {
+      setStep('proof');
+      setError(err.message || 'Invalid admin email or password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifierLogin = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    setLoading(true);
+    setStep('verifying');
+    try {
+      const res = await api.post('/auth/verifier-login', {
+        email: email.trim(),
+        password,
+      });
+      establishSession(res.data);
+      setSuccess('Verifier authenticated. Redirecting...');
+      navigate(getSafeRedirect(res.data.user.role), { replace: true });
+    } catch (err) {
+      setStep('proof');
+      setError(err.message || 'Invalid verifier email or password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifierRegister = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+
+    if (!/^\d{10}$/.test(verifierForm.mobileNumber)) {
+      setError('Mobile number must be exactly 10 digits.');
+      return;
+    }
+
+    if (verifierForm.password !== verifierForm.confirmPassword) {
+      setError('Password and Confirm Password must match.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/verifier/register', {
+        ...verifierForm,
+        email: verifierForm.email.trim(),
+      });
+      setVerifierForm(INITIAL_VERIFIER_FORM);
+      setVerifierMode('login');
+      setSuccess(
+        res.message ||
+          'Verifier account request submitted. You can sign in after administrator approval.'
+      );
+    } catch (err) {
+      setError(err.message || 'Unable to submit verifier account request.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCheckEmailAndShowQr = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSuccess('');
+    setChallengeData(null);
+    setQrUrl('');
+    setLoading(true);
+    try {
+      const res = await api.post('/auth/check-email', {
+        email: email.trim(),
+        intendedRole,
+      });
+      setChallengeData(res.data);
+      const qrTarget =
+        res.data.biometricLoginUrl ||
+        JSON.stringify({
+          type: 'PROCERTIFY_AUTH_CHALLENGE',
+          requestReference: res.data.requestReference,
+          challenge: res.data.challenge,
+          intendedRole,
+          email: res.data.email,
+          expiresAt: res.data.expiresAt,
+        });
+      const qr = await QRCode.toDataURL(qrTarget, { width: 220, margin: 1 });
+      setQrUrl(qr);
+      setShowFaceScanner(false);
+      setSuccess(
+        res.data.biometricsEnrolled
+          ? 'Email verified. Scan the QR code to verify your face biometrics and sign in.'
+          : 'Email verified, but face biometrics are not registered yet. Please scan the registration QR code sent to your email.'
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       );
       setEmail(verifierReqForm.email.trim());
       setPassword('');
@@ -131,17 +296,75 @@ export function LoginPage() {
       });
       setVerifierRequestMode(false);
     } catch (err) {
+<<<<<<< HEAD
       setError(err.message || 'Unable to submit verifier account request.');
+=======
+      setError(err.message || 'Email not found for the selected role.');
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     } finally {
       setLoading(false);
     }
   };
 
+<<<<<<< HEAD
   const handleBiometricCapture = async (faceDescriptor) => {
     setError('');
     setInfoMessage('');
+=======
+  useEffect(() => {
+    if (!challengeData?.requestReference || !challengeData?.challenge) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.get(
+          `/auth/biometric-login-status?requestReference=${encodeURIComponent(
+            challengeData.requestReference
+          )}&challenge=${encodeURIComponent(challengeData.challenge)}`
+        );
+        if (res.data?.authenticated) {
+          clearInterval(timer);
+          establishSession(res.data);
+          setSuccess('Face biometrics verified. Redirecting...');
+          navigate(getSafeRedirect(res.data.user.role), { replace: true });
+        }
+      } catch {
+        // Keep polling until verified or expired
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [challengeData, establishSession, navigate]);
+
+  const handleSameDeviceFaceLogin = async (descriptor) => {
+    if (!challengeData) return;
+    setError('');
+    setSuccess('');
     setLoading(true);
     try {
+      const res = await api.post('/auth/biometric-login', {
+        requestReference: challengeData.requestReference,
+        challenge: challengeData.challenge,
+        descriptor,
+        sameDevice: true,
+      });
+      if (res.data?.authenticated) {
+        establishSession(res.data);
+        setSuccess('Face biometrics matched. Redirecting...');
+        navigate(getSafeRedirect(res.data.user.role), { replace: true });
+      }
+    } catch (err) {
+      setError(err.message || 'Face biometric verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDevCompleteSignIn = async () => {
+    if (!challengeData) return;
+    setError('');
+    setSuccess('');
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
+    setLoading(true);
+    try {
+<<<<<<< HEAD
       if (biometricStep === 'register') {
         await api.post('/auth/biometric/register', {
           email: email.trim(),
@@ -161,10 +384,33 @@ export function LoginPage() {
       }
     } catch (err) {
       setError(err.message || 'Biometric verification failed.');
+=======
+      const signRes = await api.post('/auth/dev-wallet-sign', {
+        email: challengeData.email || email.trim(),
+        intendedRole,
+        challenge: challengeData.challenge,
+        requestReference: challengeData.requestReference,
+      });
+      const verifyRes = await api.post('/auth/verify-proof', {
+        challenge: challengeData.challenge,
+        requestReference: challengeData.requestReference,
+        intendedRole,
+        presentation: signRes.data.presentation,
+      });
+      establishSession(verifyRes.data);
+      setSuccess('Authentication verified. Redirecting...');
+      navigate(getSafeRedirect(verifyRes.data.user.role), { replace: true });
+    } catch (err) {
+      setStep('proof');
+      setError(err.message || 'Cryptographic proof verification failed.');
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     } finally {
       setLoading(false);
     }
   };
+
+  const isAdmin = intendedRole === 'ADMIN';
+  const isVerifier = intendedRole === 'VERIFIER';
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 animate-login-fade">
@@ -210,6 +456,7 @@ export function LoginPage() {
           <div className="space-y-4">
             <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#145457] text-[#7FD8C4] text-xs font-semibold">
               <span className="w-2 h-2 rounded-full bg-[#FF6B4A]" />
+<<<<<<< HEAD
               Secure Role-Based Authentication
             </span>
             <h2 className="font-display text-[30px] sm:text-[32px] font-bold leading-[1.2] tracking-[-0.02em] text-white">
@@ -218,6 +465,16 @@ export function LoginPage() {
             <p className="text-[#CFE9E2] text-[15px] leading-relaxed">
               Sign in with your enrolled email address and password to access your Admin, Issuer, Holder,
               or Verifier workspace.
+=======
+              Decentralized Academic Identity
+            </span>
+            <h2 className="font-display text-[30px] sm:text-[32px] font-bold leading-[1.2] tracking-[-0.02em] text-white">
+              Secure Credential Authentication
+            </h2>
+            <p className="text-[#CFE9E2] text-[15px] leading-relaxed">
+              Role-isolated authentication supporting administrator sign-in, admin-verified verifier accounts, and
+              QR-based Decentralized Identifier verification for Issuers and Holders.
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
             </p>
           </div>
 
@@ -246,23 +503,28 @@ export function LoginPage() {
         </div>
       </div>
 
-      {/* Right Panel: Soft Mint Background & Centered 380px Form */}
-      <div className="bg-[#EEF5F2] p-6 sm:p-12 flex items-center justify-center">
-        <div className="w-full max-w-[380px] space-y-6">
+      {/* Right Panel: Soft Mint Background & Centered Form */}
+      <div className="bg-[#EEF5F2] p-6 sm:p-10 flex items-center justify-center overflow-y-auto">
+        <div className={`w-full ${isVerifier && verifierMode === 'register' ? 'max-w-[480px]' : 'max-w-[380px]'} space-y-6`}>
           <div>
             <h1 className="font-display text-[32px] font-bold text-[#0D2B2C] leading-tight tracking-[-0.02em]">
               Welcome Back
             </h1>
             <p className="text-[15px] text-[#5F7A78] mt-1.5">
+<<<<<<< HEAD
               {isBiometricRole
                 ? 'Select your portal role and sign in with your email and face biometrics.'
                 : 'Select your portal role and sign in with your email and password.'}
+=======
+              Select your portal role to continue.
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
             </p>
           </div>
 
           {error && <AlertBanner type="error" message={error} onDismiss={() => setError('')} />}
           {infoMessage && <AlertBanner type="info" message={infoMessage} onDismiss={() => setInfoMessage('')} />}
 
+<<<<<<< HEAD
           {isBiometricRole && biometricStep !== 'email' ? (
             <FaceBiometricAuth
               mode={biometricStep}
@@ -488,7 +750,477 @@ export function LoginPage() {
                   </button>
                 </div>
               )}
+=======
+          {/* Progress indicator */}
+          <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold">
+            <span
+              className={`px-2.5 py-1 rounded-full transition ${
+                step === 'select' ? 'bg-[#0D3B3D] text-white' : 'bg-[#DCF5EE] text-[#0B7A60]'
+              }`}
+            >
+              1. Role
+            </span>
+            <span className="text-[#5F7A78]">→</span>
+            <span
+              className={`px-2.5 py-1 rounded-full transition ${
+                step === 'proof'
+                  ? 'bg-[#0D3B3D] text-white'
+                  : step === 'verifying'
+                  ? 'bg-[#DCF5EE] text-[#0B7A60]'
+                  : 'bg-white border border-[#D6E5E0] text-[#5F7A78]'
+              }`}
+            >
+              2. Present Proof
+            </span>
+            <span className="text-[#5F7A78]">→</span>
+            <span
+              className={`px-2.5 py-1 rounded-full transition ${
+                step === 'verifying'
+                  ? 'bg-[#0D3B3D] text-white'
+                  : 'bg-white border border-[#D6E5E0] text-[#5F7A78]'
+              }`}
+            >
+              3. Session
+            </span>
+          </div>
+
+          {/* Role selection */}
+          <div>
+            <label className="block mb-2">Select Portal Role</label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {ROLE_OPTIONS.map((role) => {
+                const selected = intendedRole === role.value;
+                return (
+                  <button
+                    key={role.value}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setIntendedRole(role.value);
+                      resetLoginFlow();
+                    }}
+                    className={`p-3.5 rounded-[14px] border text-left transition-all duration-200 ${
+                      selected
+                        ? 'border-[#0D3B3D] bg-white shadow-card ring-2 ring-[#7FD8C4]'
+                        : 'border-[#D6E5E0] bg-white/75 hover:bg-white'
+                    }`}
+                  >
+                    <p className="font-display text-sm font-bold text-[#0D2B2C]">{role.label}</p>
+                    <p className="text-[11px] text-[#5F7A78] mt-0.5 line-clamp-1">{role.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {step === 'select' && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleProceedToProof}
+              className="pc-btn pc-btn-coral w-full py-3.5 px-5 flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              <IconKey className="w-4 h-4" />
+              Continue
+            </button>
+          )}
+
+          {/* ADMIN: Email & Password only */}
+          {(step === 'proof' || step === 'verifying') && isAdmin && (
+            <form
+              onSubmit={handleAdminLogin}
+              autoComplete="off"
+              className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
+            >
+              <div>
+                <label htmlFor="admin-email" className="block mb-1.5">
+                  Email ID
+                </label>
+                <input
+                  id="admin-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="off"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="admin-password" className="block mb-1.5">
+                  Password
+                </label>
+                <input
+                  id="admin-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={loading || !email.trim() || !password}
+                  className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                >
+                  {loading ? 'Signing In...' : 'Sign In'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={resetLoginFlow}
+                  className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                >
+                  Reset
+                </button>
+              </div>
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
             </form>
+          )}
+
+          {/* VERIFIER: Email & Password login + New Verifier Registration Request */}
+          {(step === 'proof' || step === 'verifying') && isVerifier && verifierMode === 'login' && (
+            <form
+              onSubmit={handleVerifierLogin}
+              autoComplete="off"
+              className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
+            >
+              <div>
+                <label htmlFor="verifier-email" className="block mb-1.5">
+                  Email ID
+                </label>
+                <input
+                  id="verifier-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="off"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="verifier-password" className="block mb-1.5">
+                  Password
+                </label>
+                <input
+                  id="verifier-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="pc-input w-full px-3.5 py-2.5 text-sm"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={loading || !email.trim() || !password}
+                  className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                >
+                  {loading ? 'Signing In...' : 'Sign In'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={resetLoginFlow}
+                  className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                >
+                  Reset
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-[#D6E5E0] text-center">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setError('');
+                    setSuccess('');
+                    setVerifierMode('register');
+                  }}
+                  className="text-xs font-bold text-[#0B7A60] hover:underline"
+                >
+                  New Verifier? Request Account Access
+                </button>
+              </div>
+            </form>
+          )}
+
+          {(step === 'proof' || step === 'verifying') && isVerifier && verifierMode === 'register' && (
+            <form
+              onSubmit={handleVerifierRegister}
+              autoComplete="off"
+              className="space-y-3.5 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card"
+            >
+              <div className="border-b border-[#D6E5E0] pb-2">
+                <h2 className="font-display text-base font-bold text-[#0D2B2C]">New Verifier Registration</h2>
+                <p className="text-xs text-[#5F7A78] mt-0.5">
+                  Your request will be reviewed and approved by the administrator.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="vr-fullName" className="block mb-1 text-xs">Full Name *</label>
+                  <input
+                    id="vr-fullName"
+                    required
+                    value={verifierForm.fullName}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, fullName: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-email" className="block mb-1 text-xs">Email Address *</label>
+                  <input
+                    id="vr-email"
+                    type="email"
+                    required
+                    value={verifierForm.email}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, email: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-mobile" className="block mb-1 text-xs">Mobile Number *</label>
+                  <input
+                    id="vr-mobile"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    pattern="\d{10}"
+                    title="Mobile number must be exactly 10 digits"
+                    required
+                    value={verifierForm.mobileNumber}
+                    onChange={(e) =>
+                      setVerifierForm({
+                        ...verifierForm,
+                        mobileNumber: e.target.value.replace(/\D/g, '').slice(0, 10),
+                      })
+                    }
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-orgName" className="block mb-1 text-xs">Organization Name *</label>
+                  <input
+                    id="vr-orgName"
+                    required
+                    value={verifierForm.organizationName}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationName: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-orgType" className="block mb-1 text-xs">Organization Type *</label>
+                  <select
+                    id="vr-orgType"
+                    required
+                    value={verifierForm.organizationType}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationType: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="">Select</option>
+                    <option value="Employer / Company">Employer / Company</option>
+                    <option value="University / College">University / College</option>
+                    <option value="Government Agency">Government Agency</option>
+                    <option value="Background Verification Agency">Background Verification Agency</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="vr-designation" className="block mb-1 text-xs">Designation *</label>
+                  <input
+                    id="vr-designation"
+                    required
+                    value={verifierForm.designation}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, designation: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="vr-orgAddress" className="block mb-1 text-xs">Organization Address</label>
+                  <input
+                    id="vr-orgAddress"
+                    value={verifierForm.organizationAddress}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationAddress: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="vr-orgWebsite" className="block mb-1 text-xs">Organization Website</label>
+                  <input
+                    id="vr-orgWebsite"
+                    value={verifierForm.organizationWebsite}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, organizationWebsite: e.target.value })}
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-password" className="block mb-1 text-xs">Password *</label>
+                  <input
+                    id="vr-password"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={verifierForm.password}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, password: e.target.value })}
+                    autoComplete="new-password"
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vr-confirmPassword" className="block mb-1 text-xs">Confirm Password *</label>
+                  <input
+                    id="vr-confirmPassword"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={verifierForm.confirmPassword}
+                    onChange={(e) => setVerifierForm({ ...verifierForm, confirmPassword: e.target.value })}
+                    autoComplete="new-password"
+                    className="pc-input w-full px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                >
+                  {loading ? 'Submitting Request...' : 'Submit for Admin Approval'}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setError('');
+                    setVerifierMode('login');
+                  }}
+                  className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                >
+                  Back
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* ISSUER / HOLDER: Email check -> QR code to scan */}
+          {(step === 'proof' || step === 'verifying') && !isAdmin && !isVerifier && (
+            <div className="space-y-4 bg-white border border-[#D6E5E0] rounded-[22px] p-5 shadow-card">
+              <form onSubmit={handleCheckEmailAndShowQr} autoComplete="off" className="space-y-4">
+                <div>
+                  <label htmlFor="role-email" className="block mb-1.5">
+                    Email ID
+                  </label>
+                  <input
+                    id="role-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (challengeData) {
+                        setChallengeData(null);
+                        setQrUrl('');
+                        setSuccess('');
+                      }
+                    }}
+                    className="pc-input w-full px-3.5 py-2.5 text-sm"
+                    autoComplete="off"
+                    required
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={loading || !email.trim()}
+                    className="pc-btn pc-btn-coral flex-1 py-2.5 px-4 text-sm disabled:opacity-60"
+                  >
+                    {loading && !challengeData ? 'Checking Email...' : 'Verify Email & Show QR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={resetLoginFlow}
+                    className="pc-btn pc-btn-secondary px-3.5 py-2.5 text-xs"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </form>
+
+              {challengeData && qrUrl && (
+                <div className="pt-4 border-t border-[#D6E5E0] space-y-4 text-center">
+                  <div className="space-y-2">
+                    <p className="font-display text-sm font-bold text-[#0D2B2C]">
+                      Scan QR Code for Face Biometric Sign In
+                    </p>
+                    <img
+                      src={qrUrl}
+                      alt="Biometric login QR code"
+                      className="w-48 h-48 mx-auto rounded-[14px] border border-[#D6E5E0] bg-white p-2"
+                    />
+                    <p className="text-xs text-[#5F7A78] break-all">
+                      Ref: <span className="font-mono text-[#0D2B2C]">{challengeData.requestReference}</span>
+                    </p>
+                    <p className="text-xs text-[#5F7A78]">
+                      Expires: {new Date(challengeData.expiresAt).toLocaleTimeString()}
+                    </p>
+                    {!challengeData.biometricsEnrolled && (
+                      <p className="text-xs text-[#C2401F] bg-[#FFE6DF] border border-[#FF6B4A]/35 rounded-xl p-2.5">
+                        Face biometrics not yet registered for this account. Scan the QR code from your welcome email first.
+                      </p>
+                    )}
+                  </div>
+
+                  {challengeData.biometricsEnrolled && (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowFaceScanner((prev) => !prev)}
+                        className="pc-btn pc-btn-teal w-full py-2.5 px-4 text-sm"
+                      >
+                        {showFaceScanner ? 'Hide Camera Scanner' : 'Scan Face on This Device'}
+                      </button>
+
+                      {showFaceScanner && (
+                        <div className="pt-2 text-left">
+                          <FaceCaptureScanner
+                            buttonLabel="Verify Face & Sign In"
+                            busy={loading}
+                            onCapture={handleSameDeviceFaceLogin}
+                            onError={setError}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {integrationMode === 'development_mock' && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={handleDevCompleteSignIn}
+                      className="pc-btn pc-btn-secondary w-full py-2 px-4 text-xs disabled:opacity-60"
+                    >
+                      {loading ? 'Signing In...' : 'Complete Sign In (Dev Wallet Fallback)'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

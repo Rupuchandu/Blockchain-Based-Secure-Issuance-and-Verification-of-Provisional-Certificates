@@ -31,7 +31,9 @@ export function AdminCertificatesPage() {
       if (search.trim()) params.set('search', search.trim());
       if (status) params.set('status', status);
       const res = await api.get(`/credentials?${params}`);
-      setData(res.data);
+      const payload = res.data || { items: [], total: 0, page: 1, limit: 10 };
+      const nonRevoked = (payload.items || []).filter((item) => item.credential_status !== 'REVOKED');
+      setData({ ...payload, items: nonRevoked });
     } catch (err) {
       setError(err.message || 'Unable to load certificates.');
     } finally {
@@ -116,7 +118,6 @@ export function AdminCertificatesPage() {
             <option value="ISSUED">ISSUED</option>
             <option value="DELIVERED">DELIVERED</option>
             <option value="EXPIRED">EXPIRED</option>
-            <option value="REVOKED">REVOKED</option>
             <option value="FAILED">FAILED</option>
           </select>
         </div>
@@ -163,13 +164,15 @@ export function AdminCertificatesPage() {
               label: 'Actions',
               render: (c) => (
                 <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelected(c)}
-                    className="text-xs font-bold text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
-                  >
-                    Quick View
-                  </button>
+                  {c.credential_status !== 'REVOKED' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelected(c)}
+                      className="text-xs font-bold text-[#0D3B3D] hover:text-[#0B7A60] hover:underline"
+                    >
+                      Quick View
+                    </button>
+                  )}
                   <Link
                     to={`/admin/certificates/${c.id}`}
                     className="text-xs font-semibold text-[#5F7A78] hover:text-[#0D2B2C]"

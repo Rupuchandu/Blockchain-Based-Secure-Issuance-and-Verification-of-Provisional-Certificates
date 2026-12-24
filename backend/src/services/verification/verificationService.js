@@ -225,7 +225,7 @@ async function runCryptographicVerification({ credential, verifierId, verificati
     ...claimsToCheck,
     credentialIdentifier: credential.credential_identifier,
     issuerDid: credential.issuer_did,
-    holderDid: credential.holder_did || claimsToCheck.holderDid,
+    holderDid: claimsToCheck.holderDid || credential.holder_did,
     schemaReference: credential.schema_reference,
     credentialDefinitionReference: credential.credential_definition_reference,
     issuedAt: credential.issued_at,

@@ -252,11 +252,15 @@ async function listFailedVerifications({
             COUNT(*)::int AS attempt_count
      FROM failed_verification_logs fvl
      LEFT JOIN credentials c ON c.id = fvl.credential_id
+<<<<<<< HEAD
      WHERE fvl.created_at >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '7 days'
        AND NOT EXISTS (
          SELECT 1 FROM hidden_log_records hlr
          WHERE hlr.log_type = 'FAILED_VERIFICATION_LOG' AND hlr.record_id = fvl.id
        )
+=======
+     WHERE fvl.created_at >= NOW() - INTERVAL '7 days'
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
      GROUP BY COALESCE(c.credential_identifier, 'UNRESOLVED')
      HAVING COUNT(*) >= 2
      ORDER BY attempt_count DESC
@@ -288,6 +292,7 @@ async function findFailedVerificationById(id) {
   return res.rows[0] || null;
 }
 
+<<<<<<< HEAD
 async function createIdsVerificationRequest({
   credentialId,
   verifierId,
@@ -465,6 +470,34 @@ async function deleteVerificationForVerifier(id, verifierId) {
   });
 }
 
+=======
+async function deleteVerificationLogById(id) {
+  return withTransaction(async (client) => {
+    await client.query(`DELETE FROM failed_verification_logs WHERE verification_log_id = $1`, [id]);
+    const res = await client.query(`DELETE FROM verification_logs WHERE id = $1 RETURNING id`, [id]);
+    return Boolean(res.rows[0]);
+  });
+}
+
+async function deleteAllVerificationLogs() {
+  return withTransaction(async (client) => {
+    await client.query(`DELETE FROM failed_verification_logs`);
+    const res = await client.query(`DELETE FROM verification_logs`);
+    return { deletedCount: res.rowCount || 0 };
+  });
+}
+
+async function deleteFailedVerificationById(id) {
+  const res = await query(`DELETE FROM failed_verification_logs WHERE id = $1 RETURNING id`, [id]);
+  return Boolean(res.rows[0]);
+}
+
+async function deleteAllFailedVerifications() {
+  const res = await query(`DELETE FROM failed_verification_logs`);
+  return { deletedCount: res.rowCount || 0 };
+}
+
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 module.exports = {
   recordVerificationAttempt,
   listVerificationLogs,
@@ -474,8 +507,15 @@ module.exports = {
   hideFailedVerificationLog,
   listFailedVerifications,
   findFailedVerificationById,
+<<<<<<< HEAD
   createIdsVerificationRequest,
   findIdsVerificationRequest,
   updateIdsVerificationRequestStatus,
   finalizeIdsVerificationRequest,
+=======
+  deleteVerificationLogById,
+  deleteAllVerificationLogs,
+  deleteFailedVerificationById,
+  deleteAllFailedVerifications,
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 };

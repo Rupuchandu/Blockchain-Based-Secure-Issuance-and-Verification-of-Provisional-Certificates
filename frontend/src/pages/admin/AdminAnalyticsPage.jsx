@@ -15,8 +15,13 @@ export function AdminAnalyticsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+<<<<<<< HEAD
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [busy, setBusy] = useState(false);
+=======
+  const [confirmClearAudit, setConfirmClearAudit] = useState(false);
+  const [clearingAudit, setClearingAudit] = useState(false);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
   const loadAnalytics = useCallback(() => {
     setLoading(true);
@@ -33,6 +38,7 @@ export function AdminAnalyticsPage() {
     loadAnalytics();
   }, [loadAnalytics]);
 
+<<<<<<< HEAD
   const handleDeleteAudit = async () => {
     if (!deleteTarget) return;
     setBusy(true);
@@ -52,6 +58,22 @@ export function AdminAnalyticsPage() {
       setError(err.message || 'Unable to delete audit log entry.');
     } finally {
       setBusy(false);
+=======
+  const handleClearAuditLogs = async () => {
+    setClearingAudit(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await api.delete('/logs/audit');
+      setSuccess(`Removed ${res.data?.deletedCount ?? 0} security audit log record(s).`);
+      setConfirmClearAudit(false);
+      setPage(1);
+      loadAnalytics();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setClearingAudit(false);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     }
   };
 
@@ -79,8 +101,16 @@ export function AdminAnalyticsPage() {
       </SectionCard>
 
       <div className="card-surface overflow-hidden">
-        <div className="px-6 py-5 border-b border-[#D6E5E0]">
+        <div className="px-6 py-5 border-b border-[#D6E5E0] flex items-center justify-between gap-3 flex-wrap">
           <h3 className="font-display text-[17px] font-bold text-[#0D2B2C]">Immutable Security Audit Log</h3>
+          <button
+            type="button"
+            disabled={audit.total === 0}
+            onClick={() => setConfirmClearAudit(true)}
+            className="pc-btn px-4 py-2 text-xs bg-[#FFE6DF] text-[#C2401F] border border-[#FF6B4A]/40 hover:bg-[#FFD4C8] disabled:opacity-50"
+          >
+            Remove All Audit Logs
+          </button>
         </div>
         <DataTable
           loading={loading}
@@ -121,6 +151,7 @@ export function AdminAnalyticsPage() {
       </div>
 
       <ConfirmDialog
+<<<<<<< HEAD
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDeleteAudit}
@@ -129,6 +160,16 @@ export function AdminAnalyticsPage() {
         title="Delete Audit Log Entry"
         message={`Delete this audit log entry (${deleteTarget?.action || ''})? It will no longer be displayed.`}
         confirmLabel="Delete"
+=======
+        open={confirmClearAudit}
+        onClose={() => setConfirmClearAudit(false)}
+        onConfirm={handleClearAuditLogs}
+        loading={clearingAudit}
+        danger
+        title="Remove All Security Audit Logs"
+        message={`This will permanently remove all ${audit.total} security audit log records. Continue?`}
+        confirmLabel="Remove All"
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       />
     </div>
   );
@@ -158,7 +199,17 @@ export function AdminSettingsPage() {
     try {
       const res = await api.patch('/users/institution', {
         institutionName: institution.institution_name,
+        autonomousStatus: institution.autonomous_status,
+        accreditationInfo: institution.accreditation_info,
+        affiliatedUniversity: institution.affiliated_university,
         address: institution.address,
+        pincode: institution.pincode,
+        logoReference: institution.logo_reference,
+        emblemReference: institution.emblem_reference,
+        controllerSignatureReference: institution.controller_signature_reference,
+        principalSignatureReference: institution.principal_signature_reference,
+        officialSealLeftReference: institution.official_seal_left_reference,
+        officialSealRightReference: institution.official_seal_right_reference,
         issuerDid: institution.issuer_did,
         status: institution.status,
       });
@@ -210,6 +261,77 @@ export function AdminSettingsPage() {
               onChange={(e) => setInstitution({ ...institution, address: e.target.value })}
               className="pc-input w-full px-3.5 py-2"
             />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block mb-1.5">Autonomous Status</label>
+              <input
+                value={institution.autonomous_status || ''}
+                onChange={(e) => setInstitution({ ...institution, autonomous_status: e.target.value })}
+                placeholder="(AUTONOMOUS)"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Pincode</label>
+              <input
+                value={institution.pincode || ''}
+                onChange={(e) => setInstitution({ ...institution, pincode: e.target.value })}
+                placeholder="524004"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Affiliated University</label>
+              <input
+                value={institution.affiliated_university || ''}
+                onChange={(e) => setInstitution({ ...institution, affiliated_university: e.target.value })}
+                placeholder="JNTUA, Ananthapuramu"
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block mb-1.5">Accreditation / Approval Line</label>
+            <input
+              value={institution.accreditation_info || ''}
+              onChange={(e) => setInstitution({ ...institution, accreditation_info: e.target.value })}
+              placeholder="(Approved by AICTE, Accredited by NAAC...)"
+              className="pc-input w-full px-3.5 py-2"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+            {[
+              ['logo_reference', 'College Logo (PNG/JPG)'],
+              ['emblem_reference', 'University Emblem (PNG/JPG)'],
+              ['controller_signature_reference', 'CoE Signature (PNG/JPG)'],
+              ['principal_signature_reference', 'Principal Signature (PNG/JPG)'],
+              ['official_seal_left_reference', 'Official Seal Left (PNG/JPG)'],
+              ['official_seal_right_reference', 'CoE Stamp Right (PNG/JPG)'],
+            ].map(([field, label]) => (
+              <div key={field} className="space-y-1">
+                <label className="block text-xs">{label}</label>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (file.size > 1024 * 1024) {
+                      setError(`${label} must be smaller than 1 MB.`);
+                      return;
+                    }
+                    const reader = new FileReader();
+                    reader.onload = () => setInstitution((prev) => ({ ...prev, [field]: String(reader.result || '') }));
+                    reader.readAsDataURL(file);
+                  }}
+                  className="pc-input w-full px-2 py-1.5 text-[11px]"
+                />
+                {institution[field] && (
+                  <span className="text-[10px] font-semibold text-[#0B7A60] block">Asset loaded</span>
+                )}
+              </div>
+            ))}
           </div>
           <div>
             <label className="block mb-1.5">Institutional Issuer DID</label>

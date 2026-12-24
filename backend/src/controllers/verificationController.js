@@ -1,5 +1,6 @@
 const { sendSuccess } = require('../utils/response');
 const { NotFoundError, ForbiddenError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const verificationService = require('../services/verification/verificationService');
 const verificationRepo = require('../repositories/verificationRepository');
 
@@ -72,14 +73,15 @@ async function pollWalletProofRequest(req, res, next) {
 
 async function getVerificationHistory(req, res, next) {
   try {
-    const { status = '', method = '', search = '', page = 1, limit = 15 } = req.query;
+    const { status = '', method = '', search = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 15, 50);
     const data = await verificationRepo.listVerificationLogs({
       verifierId: req.user.id,
       status,
       method,
       search,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Verification history retrieved.', data);
   } catch (err) {

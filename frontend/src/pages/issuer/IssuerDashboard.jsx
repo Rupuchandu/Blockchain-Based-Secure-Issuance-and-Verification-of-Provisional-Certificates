@@ -7,12 +7,18 @@ import { DataTable } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmDialog } from '../../components/common/Modal';
 import { IssuanceTrendChart } from '../../components/charts/Charts';
+<<<<<<< HEAD
 import { IconAlert, IconCertificate, IconDocumentCheck, IconShare, IconTrash } from '../../components/common/Icons';
+=======
+import { TemplatePreviewModal } from '../../components/certificates/TemplatePreviewModal';
+import { IconAlert, IconCertificate, IconDocumentCheck, IconShare } from '../../components/common/Icons';
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
 export function IssuerDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+<<<<<<< HEAD
   const [success, setSuccess] = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteTemplateTarget, setDeleteTemplateTarget] = useState(null);
@@ -29,6 +35,9 @@ export function IssuerDashboard() {
       setLoading(false);
     }
   }, []);
+=======
+  const [previewTpl, setPreviewTpl] = useState(null);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
   useEffect(() => {
     loadDashboard();
@@ -157,6 +166,7 @@ export function IssuerDashboard() {
               <p className="text-xs text-[#5F7A78]">No templates created yet.</p>
             ) : (
               data.recentTemplates.map((tpl) => (
+<<<<<<< HEAD
                 <div
                   key={tpl.id}
                   className="p-3.5 rounded-[14px] bg-[#EEF5F2]/60 border border-[#D6E5E0] hover:bg-[#DCF5EE]/50 transition flex items-center justify-between gap-2"
@@ -181,6 +191,20 @@ export function IssuerDashboard() {
                     <IconTrash className="w-4 h-4" />
                   </button>
                 </div>
+=======
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => setPreviewTpl(tpl)}
+                  className="w-full text-left block p-3.5 rounded-[14px] bg-[#EEF5F2]/60 border border-[#D6E5E0] hover:bg-[#DCF5EE]/50 transition"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-[#0D2B2C] truncate">{tpl.template_name}</p>
+                    <StatusBadge value={tpl.status} />
+                  </div>
+                  <p className="text-xs text-[#5F7A78] mt-1">Version {tpl.version} • Click for Quick View</p>
+                </button>
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
               ))
             )}
           </div>
@@ -229,6 +253,7 @@ export function IssuerDashboard() {
         />
       </div>
 
+<<<<<<< HEAD
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
@@ -249,6 +274,9 @@ export function IssuerDashboard() {
         message={`Delete "${deleteTemplateTarget?.template_name || 'this template'}"? It will be removed and will no longer be displayed.`}
         confirmLabel="Delete"
       />
+=======
+      <TemplatePreviewModal template={previewTpl} onClose={() => setPreviewTpl(null)} />
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     </div>
   );
 }

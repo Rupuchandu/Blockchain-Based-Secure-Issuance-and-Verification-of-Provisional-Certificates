@@ -11,7 +11,8 @@ VALUES (
   'did:indy:bcovrin:test:DevIssuerNIT001Did987654321',
   'ACTIVE'
 )
-ON CONFLICT (institution_code) DO NOTHING;
+ON CONFLICT (institution_code) DO UPDATE
+  SET issuer_did = COALESCE(institutions.issuer_did, EXCLUDED.issuer_did);
 
 WITH inst AS (
   SELECT id FROM institutions WHERE institution_code = 'NIT-001' LIMIT 1
@@ -22,11 +23,12 @@ r_holder AS (SELECT id FROM roles WHERE role_name = 'HOLDER' LIMIT 1),
 r_verifier AS (SELECT id FROM roles WHERE role_name = 'VERIFIER' LIMIT 1)
 INSERT INTO users (full_name, email, did, role_id, institution_id, account_status)
 VALUES
-  ('Dr. Rajesh Kumar (Dev Admin)', 'admin@nit.edu', 'did:indy:bcovrin:test:DevAdminDid000000000001', (SELECT id FROM r_admin), (SELECT id FROM inst), 'ACTIVE'),
+  ('System Administrator', 'admin@nit.edu', 'did:indy:bcovrin:test:DevAdminDid000000000001', (SELECT id FROM r_admin), (SELECT id FROM inst), 'ACTIVE'),
   ('Prof. Anita Sharma (Dev Issuer)', 'issuer@nit.edu', 'did:indy:bcovrin:test:DevIssuerNIT001Did987654321', (SELECT id FROM r_issuer), (SELECT id FROM inst), 'ACTIVE'),
   ('Aarav Patel (Dev Student)', 'aarav.patel@nit.edu', 'did:indy:bcovrin:test:DevHolderDid000000000003', (SELECT id FROM r_holder), (SELECT id FROM inst), 'ACTIVE'),
+  ('Sneha Reddy (Dev Student)', 'sneha.reddy@nit.edu', 'did:indy:bcovrin:test:DevHolderDid000000000005', (SELECT id FROM r_holder), (SELECT id FROM inst), 'ACTIVE'),
   ('Priya Nair (Dev Verifier)', 'verifier@techcorp.example', 'did:indy:bcovrin:test:DevVerifierDid0000000004', (SELECT id FROM r_verifier), NULL, 'ACTIVE')
-ON CONFLICT (email) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO student_profiles (
   user_id, institution_id, roll_number, registration_number,
@@ -47,6 +49,26 @@ CROSS JOIN institutions i
 WHERE u.email = 'aarav.patel@nit.edu'
   AND i.institution_code = 'NIT-001'
 ON CONFLICT (institution_id, roll_number) DO NOTHING;
+
+INSERT INTO student_profiles (
+  user_id, institution_id, roll_number, registration_number,
+  degree, branch, academic_year, graduation_year, cgpa
+)
+SELECT
+  u.id,
+  i.id,
+  '2022EC1087',
+  'REG-2022-88542',
+  'Bachelor of Technology',
+  'Electronics & Communication Engineering',
+  '2022-2026',
+  2026,
+  8.92
+FROM users u
+CROSS JOIN institutions i
+WHERE u.email = 'sneha.reddy@nit.edu'
+  AND i.institution_code = 'NIT-001'
+ON CONFLICT DO NOTHING;
 
 INSERT INTO certificate_templates (
   institution_id, created_by, template_name, description, template_configuration, version, status

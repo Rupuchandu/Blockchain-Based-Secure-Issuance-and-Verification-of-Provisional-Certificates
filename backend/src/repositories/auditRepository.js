@@ -59,6 +59,7 @@ async function listAuditLogs({ search = '', result = '', page = 1, limit = 20 })
   };
 }
 
+<<<<<<< HEAD
 async function hideAuditLog(id, userId) {
   const existsRes = await query(`SELECT id FROM audit_logs WHERE id = $1`, [id]);
   if (existsRes.rows.length === 0) return null;
@@ -69,10 +70,19 @@ async function hideAuditLog(id, userId) {
     [id, userId || null]
   );
   return { id };
+=======
+async function deleteAllAuditLogs() {
+  const res = await query(`DELETE FROM audit_logs`);
+  return { deletedCount: res.rowCount || 0 };
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 }
 
 module.exports = {
   logEvent,
   listAuditLogs,
+<<<<<<< HEAD
   hideAuditLog,
+=======
+  deleteAllAuditLogs,
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 };

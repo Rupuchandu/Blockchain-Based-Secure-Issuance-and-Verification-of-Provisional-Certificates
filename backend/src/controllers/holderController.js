@@ -3,20 +3,23 @@ const { env } = require('../config/env');
 const { sendSuccess } = require('../utils/response');
 const { generateSecureToken, sha256Hex } = require('../utils/crypto');
 const { NotFoundError, ForbiddenError, BadRequestError } = require('../utils/errors');
+const { parsePagination } = require('../utils/pagination');
 const credentialRepo = require('../repositories/credentialRepository');
 const shareRepo = require('../repositories/shareRepository');
 const auditRepo = require('../repositories/auditRepository');
 
 async function listMyCredentials(req, res, next) {
   try {
-    const { status = '', search = '', page = 1, limit = 20 } = req.query;
+    const { status = '', search = '' } = req.query;
+    const { page, limit } = parsePagination(req.query.page, req.query.limit, 20, 50);
     const data = await credentialRepo.listCredentials({
       holderId: req.user.id,
       excludeHolderDeleted: true,
       status,
+      excludeRevoked: true,
       search,
-      page: Math.max(1, Number(page)),
-      limit: Math.min(50, Math.max(1, Number(limit))),
+      page,
+      limit,
     });
     return sendSuccess(res, 200, 'Holder credentials retrieved.', data);
   } catch (err) {
@@ -27,7 +30,13 @@ async function listMyCredentials(req, res, next) {
 async function getMyCredential(req, res, next) {
   try {
     const credential = await credentialRepo.findCredentialById(req.params.id);
+<<<<<<< HEAD
     if (!credential || credential.holder_deleted_at) throw new NotFoundError('Credential not found.');
+=======
+    if (!credential || credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('Credential not found.');
+    }
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     if (credential.holder_id !== req.user.id) {
       throw new ForbiddenError('You can only access your own certificates.');
     }
@@ -65,7 +74,9 @@ async function deleteMyCredential(req, res, next) {
 async function shareCredential(req, res, next) {
   try {
     const credential = await credentialRepo.findCredentialById(req.params.id);
-    if (!credential) throw new NotFoundError('Credential not found.');
+    if (!credential || credential.credential_status === 'REVOKED') {
+      throw new NotFoundError('Credential not found.');
+    }
     if (credential.holder_id !== req.user.id) {
       throw new ForbiddenError('You can only share your own certificates.');
     }

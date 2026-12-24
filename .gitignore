@@ -30,3 +30,6 @@ Thumbs.db
 # Coverage & test artifacts
 coverage/
 .nyc_output/
+
+# Generated provisional certificate PDFs
+backend/storage/certificates/

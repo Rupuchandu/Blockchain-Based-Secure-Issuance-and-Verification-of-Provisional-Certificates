@@ -9,12 +9,18 @@ import { useAuth } from '../../context/AuthContext';
 
 const DEFAULT_CONFIG = {
   certificateTitle: 'Provisional Degree Certificate',
+<<<<<<< HEAD
   institutionName: 'Narayana Engineering College',
   institutionSubtitle: '',
   institutionAddress: 'Narayana Avenue, AK Nagar, Muthukur Road, SPSR Nellore, Andhra Pradesh - 524004',
   institutionLogo: '',
   signatureImage: '',
   sealImage: '',
+=======
+  institutionName: '',
+  institutionAddress: '',
+  institutionLogo: '',
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
   issuerName: '',
   issuerDesignation: 'Controller of Examinations',
   signatureLabel: 'Controller of Examinations',

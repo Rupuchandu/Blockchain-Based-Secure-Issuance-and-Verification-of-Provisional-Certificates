@@ -6,12 +6,36 @@ import { AlertBanner } from '../../components/common/Toast';
 import { PageHeader } from '../../components/common/DashboardPrimitives';
 import { BulkIssuePanel } from './BulkIssuePanel';
 
+const EMPTY_FORM = {
+  studentName: '',
+  fatherName: '',
+  motherName: '',
+  gender: '',
+  aadhaarNumber: '',
+  photoReference: '',
+  rollNumber: '',
+  registrationNumber: '',
+  degree: '',
+  branch: '',
+  academicYear: '',
+  graduationYear: '',
+  classDivision: '',
+  mediumOfInstruction: '',
+  cgpa: '',
+  issueDate: '',
+  validityMonths: '',
+  issuerName: '',
+  issuerDesignation: '',
+  remarks: '',
+};
+
 export function IssueCertificatePage() {
   const navigate = useNavigate();
   const [templates, setTemplates] = useState([]);
   const [holders, setHolders] = useState([]);
   const [templateId, setTemplateId] = useState('');
   const [holderId, setHolderId] = useState('');
+<<<<<<< HEAD
   const [issuanceMode, setIssuanceMode] = useState('manual');
   const [form, setForm] = useState({
     studentName: '',
@@ -34,11 +58,18 @@ export function IssueCertificatePage() {
     issuerDesignation: 'Controller of Examinations',
     remarks: '',
   });
+=======
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [institution, setInstitution] = useState(null);
+  const [idempotencyKey] = useState(() => `issue-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
   const [submitting, setSubmitting] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
   useEffect(() => {
+<<<<<<< HEAD
     Promise.all([api.get('/templates?status=ACTIVE'), api.get('/users/holders')])
       .then(([tRes, hRes]) => {
         const tList = tRes.data.items || [];
@@ -76,12 +107,20 @@ export function IssueCertificatePage() {
             classification: '',
           }));
         }
+=======
+    Promise.all([api.get('/templates?status=ACTIVE'), api.get('/users/holders'), api.get('/users/institution')])
+      .then(([tRes, hRes, iRes]) => {
+        setTemplates(tRes.data.items || []);
+        setHolders(hRes.data.items || []);
+        setInstitution(iRes.data?.institution || null);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       })
       .catch((err) => setError(err.message));
   }, []);
 
   const selectedTemplate = templates.find((t) => t.id === templateId);
 
+<<<<<<< HEAD
   const handleTemplateChange = (nextId) => {
     setTemplateId(nextId);
     const config = templates.find((item) => item.id === nextId)?.template_configuration || {};
@@ -114,11 +153,68 @@ export function IssueCertificatePage() {
         examMonthYear: '',
         classification: '',
       }));
+=======
+  const handlePhotoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!['image/png', 'image/jpeg'].includes(file.type)) {
+      setError('Student photo must be a PNG or JPEG image.');
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      setError('Student photo must be smaller than 1 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setForm((prev) => ({ ...prev, photoReference: String(reader.result || '') }));
+    reader.readAsDataURL(file);
+  };
+
+  const handleAadhaarChange = (e) => {
+    const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 12);
+    setForm((prev) => ({ ...prev, aadhaarNumber: digitsOnly }));
+  };
+
+  const handlePreviewPdf = async () => {
+    if (!templateId) {
+      setError('Please select a certificate template first.');
+      return;
+    }
+    if (form.aadhaarNumber && form.aadhaarNumber.length !== 12) {
+      setError('Aadhaar number must be exactly 12 digits.');
+      return;
+    }
+    setPreviewing(true);
+    setError('');
+    try {
+      const aadhaarMasked = form.aadhaarNumber.length === 12
+        ? `XXXX-XXXX-${form.aadhaarNumber.slice(-4)}`
+        : '';
+      const blob = await api.post(`/templates/${templateId}/preview`, {
+        ...form,
+        gender: form.gender || 'UNSPECIFIED',
+        aadhaarMasked,
+        graduationYear: form.graduationYear ? Number(form.graduationYear) : undefined,
+        examYear: form.graduationYear ? Number(form.graduationYear) : undefined,
+        cgpa: form.cgpa ? Number(form.cgpa) : undefined,
+      });
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      setError(err.message || 'Unable to generate preview PDF.');
+    } finally {
+      setPreviewing(false);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (form.aadhaarNumber && form.aadhaarNumber.length !== 12) {
+      setError('Aadhaar number must be exactly 12 digits.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     setSuccess('');
@@ -127,10 +223,20 @@ export function IssueCertificatePage() {
         templateId,
         holderId,
         ...form,
+        gender: form.gender || 'UNSPECIFIED',
         graduationYear: Number(form.graduationYear),
+        examYear: Number(form.graduationYear),
         cgpa: Number(form.cgpa),
+<<<<<<< HEAD
         validityMonths: Number(form.validityMonths),
         idempotencyKey: `issue-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+=======
+        validityMonths: form.validityMonths !== '' ? Number(form.validityMonths) : undefined,
+        mediumOfInstruction: form.mediumOfInstruction || undefined,
+        classDivision: form.classDivision || undefined,
+        issueDate: form.issueDate || undefined,
+        idempotencyKey,
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       });
       setSuccess(
         `Provisional Certificate ${res.data.credential.credential_identifier} issued${
@@ -194,7 +300,7 @@ export function IssueCertificatePage() {
               onChange={(e) => handleTemplateChange(e.target.value)}
               className="pc-input w-full px-3.5 py-2"
             >
-              {templates.length === 0 && <option value="">No active templates available</option>}
+              <option value="">Select template</option>
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.template_name} (v{t.version})
@@ -208,10 +314,14 @@ export function IssueCertificatePage() {
             <select
               required
               value={holderId}
-              onChange={(e) => handleHolderChange(e.target.value)}
+              onChange={(e) => setHolderId(e.target.value)}
               className="pc-input w-full px-3.5 py-2"
             >
+<<<<<<< HEAD
               {holders.length === 0 && <option value="">No registered holders available</option>}
+=======
+              <option value="">Select student</option>
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
               {holders.map((h) => (
                 <option key={h.id} value={h.id}>
                   {h.full_name} ({h.email}){h.roll_number ? ` — ${h.roll_number}` : ''}{h.account_status !== 'ACTIVE' ? ` [${h.account_status}]` : ''}
@@ -380,6 +490,75 @@ export function IssueCertificatePage() {
                 className="pc-input w-full px-3.5 py-2"
               />
             </div>
+            <div>
+              <label className="block mb-1.5">Father's Name</label>
+              <input
+                value={form.fatherName}
+                onChange={(e) => setForm({ ...form, fatherName: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Mother's Name</label>
+              <input
+                value={form.motherName}
+                onChange={(e) => setForm({ ...form, motherName: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Gender / Pronouns</label>
+              <select
+                value={form.gender}
+                onChange={(e) => setForm({ ...form, gender: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              >
+                <option value="">Select gender</option>
+                <option value="UNSPECIFIED">Neutral (Mr./Ms. — they)</option>
+                <option value="MALE">Male (Mr. / Son / he)</option>
+                <option value="FEMALE">Female (Ms. / Daughter / she)</option>
+                <option value="OTHER">Other (Neutral)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block mb-1.5">Class / Division</label>
+              <input
+                value={form.classDivision}
+                onChange={(e) => setForm({ ...form, classDivision: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Medium of Instruction</label>
+              <input
+                value={form.mediumOfInstruction}
+                onChange={(e) => setForm({ ...form, mediumOfInstruction: e.target.value })}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+            <div>
+              <label className="block mb-1.5">Aadhaar (12 Digits, Stored Masked)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={12}
+                pattern="\d{12}"
+                title="Aadhaar number must be exactly 12 digits"
+                value={form.aadhaarNumber}
+                onChange={handleAadhaarChange}
+                className="pc-input w-full px-3.5 py-2"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block mb-1.5">Student Photograph (PNG/JPEG, max 1 MB)</label>
+            <input
+              type="file"
+              accept="image/png,image/jpeg"
+              onChange={handlePhotoUpload}
+              className="pc-input w-full px-3.5 py-2 text-xs"
+            />
           </div>
 
           <div>
@@ -387,11 +566,11 @@ export function IssueCertificatePage() {
             <input
               value={form.remarks}
               onChange={(e) => setForm({ ...form, remarks: e.target.value })}
-              placeholder="First Class with Distinction"
               className="pc-input w-full px-3.5 py-2"
             />
           </div>
 
+<<<<<<< HEAD
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block mb-1.5">Issuer Name</label>
@@ -420,6 +599,25 @@ export function IssueCertificatePage() {
           >
             {submitting ? 'Signing & Issuing Credential...' : 'Issue Certificate'}
           </button>
+=======
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={previewing || !templateId}
+              onClick={handlePreviewPdf}
+              className="pc-btn pc-btn-secondary flex-1 py-3 text-sm disabled:opacity-60"
+            >
+              {previewing ? 'Generating Preview PDF...' : 'Preview Official PDF'}
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !templateId || !holderId}
+              className="pc-btn pc-btn-coral flex-1 py-3 text-sm disabled:opacity-60"
+            >
+              {submitting ? 'Signing & Issuing Credential...' : 'Issue Signed Verifiable Credential'}
+            </button>
+          </div>
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
         </div>
 
         <div className="space-y-3 xl:sticky xl:top-24">
@@ -429,11 +627,28 @@ export function IssueCertificatePage() {
           <CertificatePreview
             config={{
               ...(selectedTemplate?.template_configuration || {}),
+              institutionName: selectedTemplate?.template_configuration?.institutionName || institution?.institution_name,
+              autonomousStatus: selectedTemplate?.template_configuration?.autonomousStatus || institution?.autonomous_status,
+              accreditationInfo: selectedTemplate?.template_configuration?.accreditationInfo || institution?.accreditation_info,
+              affiliatedUniversity: selectedTemplate?.template_configuration?.affiliatedUniversity || institution?.affiliated_university,
+              institutionAddress: selectedTemplate?.template_configuration?.institutionAddress || institution?.address,
+              pincode: selectedTemplate?.template_configuration?.pincode || institution?.pincode,
+              institutionLogo: selectedTemplate?.template_configuration?.institutionLogo || institution?.logo_reference,
+              institutionEmblem: selectedTemplate?.template_configuration?.institutionEmblem || institution?.emblem_reference,
+              controllerSignature: selectedTemplate?.template_configuration?.controllerSignature || institution?.controller_signature_reference,
+              principalSignature: selectedTemplate?.template_configuration?.principalSignature || institution?.principal_signature_reference,
+              officialSealLeft: selectedTemplate?.template_configuration?.officialSealLeft || institution?.official_seal_left_reference,
+              officialSealRight: selectedTemplate?.template_configuration?.officialSealRight || institution?.official_seal_right_reference,
               validityMonths: form.validityMonths,
               issuerName: form.issuerName || selectedTemplate?.template_configuration?.issuerName,
               issuerDesignation: form.issuerDesignation || selectedTemplate?.template_configuration?.issuerDesignation,
             }}
-            student={form}
+            student={{
+              ...form,
+              aadhaarMasked: form.aadhaarNumber.length === 12
+                ? `XXXX-XXXX-${form.aadhaarNumber.slice(-4)}`
+                : '',
+            }}
           />
         </div>
       </form>

@@ -10,6 +10,9 @@ const {
   verifyPassword,
 } = require('../src/utils/crypto');
 const { ROLES, PERMISSIONS, hasPermission } = require('../src/config/permissions');
+const { parsePagination } = require('../src/utils/pagination');
+const { encodeCode128B } = require('../src/utils/barcode');
+const { maskAadhaar } = require('../src/services/credentials/pdfService');
 
 describe('Canonical SHA-256 Hashing & Integrity', () => {
   it('produces identical SHA-256 hash regardless of object key order', () => {
@@ -99,5 +102,31 @@ describe('Server-Side RBAC Permission Matrix', () => {
     assert.equal(hasPermission(ROLES.VERIFIER, PERMISSIONS.CREDENTIALS_VERIFY), true);
     assert.equal(hasPermission(ROLES.VERIFIER, PERMISSIONS.CREDENTIALS_ISSUE), false);
     assert.equal(hasPermission(ROLES.VERIFIER, PERMISSIONS.LOGS_FAILURE_VIEW), false);
+  });
+});
+
+describe('Pagination Utility Safety', () => {
+  it('safely defaults invalid or negative page and limit values', () => {
+    assert.deepEqual(parsePagination('abc', 'xyz', 15, 50), { page: 1, limit: 15 });
+    assert.deepEqual(parsePagination(-3, -10, 10, 50), { page: 1, limit: 10 });
+    assert.deepEqual(parsePagination('2', '100', 10, 50), { page: 2, limit: 50 });
+    assert.deepEqual(parsePagination('3', '20', 10, 50), { page: 3, limit: 20 });
+  });
+});
+
+describe('Provisional Certificate Barcode & Privacy Helpers', () => {
+  it('encodes Code 128B barcodes deterministically with valid start/stop patterns', () => {
+    const pattern = encodeCode128B('CERT-2026-AABBCCDD');
+    assert.ok(pattern.startsWith('211214')); // Start Code B
+    assert.ok(pattern.endsWith('2331112')); // Stop symbol
+    assert.equal(pattern, encodeCode128B('CERT-2026-AABBCCDD'));
+    assert.notEqual(pattern, encodeCode128B('CERT-2026-11223344'));
+  });
+
+  it('masks Aadhaar numbers strictly to last 4 digits', () => {
+    assert.equal(maskAadhaar('1234 5678 9012'), 'XXXX-XXXX-9012');
+    assert.equal(maskAadhaar('123456789012'), 'XXXX-XXXX-9012');
+    assert.equal(maskAadhaar('XXXX-XXXX-9012'), 'XXXX-XXXX-9012');
+    assert.equal(maskAadhaar(''), '');
   });
 });

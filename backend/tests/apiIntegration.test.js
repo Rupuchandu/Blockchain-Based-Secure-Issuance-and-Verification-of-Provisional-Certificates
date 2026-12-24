@@ -13,6 +13,7 @@ process.env.FRONTEND_URL = 'http://localhost:5173';
 
 const db = require('../src/config/db');
 const { sha256Hex, hashPassword } = require('../src/utils/crypto');
+<<<<<<< HEAD
 const uploadedTemplateAssets = [];
 const TEST_PASSWORD = 'TestPassword123!';
 const TEST_PASSWORD_HASH = hashPassword(TEST_PASSWORD);
@@ -23,6 +24,8 @@ after(async () => {
     await fs.unlink(path.resolve(__dirname, '../storage/certificate-templates', fileName));
   }
 });
+=======
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
 // Stateful in-memory PostgreSQL query stub for API, Auth, RBAC, and End-to-End Verification tests
 function createMockPool() {
@@ -47,7 +50,11 @@ function createMockPool() {
         id: '10000000-0000-4000-8000-000000000001',
         full_name: 'Test Admin',
         email: 'admin@nit.edu',
+<<<<<<< HEAD
         password_hash: TEST_PASSWORD_HASH,
+=======
+        password_hash: hashPassword('Admin@123'),
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
         did: 'did:indy:bcovrin:test:DevAdminDid000000000001',
         role_id: '11111111-1111-4111-8111-111111111111',
         role_name: 'ADMIN',
@@ -277,6 +284,66 @@ function createMockPool() {
       return { rows: u ? [{ ...u, institution_name: state.institution.institution_name }] : [] };
     }
 
+    if (sql.includes('WHERE LOWER(u.email) = LOWER($1) AND r.role_name = \'ADMIN\'')) {
+      const u = state.users.find(
+        (x) => x.email.toLowerCase() === String(params[0]).toLowerCase() && x.role_name === 'ADMIN'
+      );
+      return { rows: u ? [{ ...u, institution_name: state.institution.institution_name }] : [] };
+    }
+
+    if (sql.includes('WHERE LOWER(u.email) = LOWER($1) AND r.role_name = $2')) {
+      const u = state.users.find(
+        (x) => x.email.toLowerCase() === String(params[0]).toLowerCase() && x.role_name === params[1]
+      );
+      return { rows: u ? [{ ...u, institution_name: state.institution.institution_name }] : [] };
+    }
+
+    if (sql.includes('WHERE LOWER(u.email) = LOWER($1) AND r.role_name = \'VERIFIER\'')) {
+      const u = state.users.find(
+        (x) => x.email.toLowerCase() === String(params[0]).toLowerCase() && x.role_name === 'VERIFIER'
+      );
+      return { rows: u ? [{ ...u, institution_name: null }] : [] };
+    }
+
+    if (sql.includes("SELECT id FROM roles WHERE role_name = 'VERIFIER'")) {
+      return { rows: [{ id: state.roles.VERIFIER.id }] };
+    }
+
+    if (sql.includes('INSERT INTO users (full_name, email, role_id, institution_id, account_status, password_hash)')) {
+      const created = {
+        id: nextUuid(),
+        full_name: params[0],
+        email: params[1],
+        did: null,
+        role_id: params[2],
+        role_name: 'VERIFIER',
+        institution_id: null,
+        account_status: 'PENDING',
+        password_hash: params[3],
+        created_at: new Date(),
+      };
+      state.users.push(created);
+      return { rows: [created] };
+    }
+
+    if (sql.includes('INSERT INTO verifier_profiles')) {
+      return { rows: [{ id: nextUuid() }] };
+    }
+
+    if (sql.includes('UPDATE verifier_profiles')) {
+      return { rows: [] };
+    }
+
+    if (sql.includes('SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id WHERE r.role_name = \'ADMIN\'')) {
+      return { rows: state.users.filter((u) => u.role_name === 'ADMIN' && u.account_status === 'ACTIVE').map((u) => ({ id: u.id })) };
+    }
+
+    if (sql.includes('UPDATE users SET account_status = $2')) {
+      const u = state.users.find((x) => x.id === params[0]);
+      if (u) u.account_status = params[1];
+      return { rows: u ? [{ id: u.id }] : [] };
+    }
+
     if (sql.includes('FROM users u JOIN roles r ON r.id = u.role_id') && sql.includes('WHERE LOWER(u.email) = LOWER($1)')) {
       const u = state.users.find((x) => x.email.toLowerCase() === String(params[0]).toLowerCase());
       return { rows: u ? [u] : [] };
@@ -405,6 +472,7 @@ function createMockPool() {
         c.credential_reference = params[1] || c.credential_reference;
         c.schema_reference = params[2] || c.schema_reference;
         c.credential_definition_reference = params[3] || c.credential_definition_reference;
+<<<<<<< HEAD
         if (params[4]) c.credential_claims = JSON.parse(params[4]);
         if (params[10]) c.template_snapshot = JSON.parse(params[10]);
         c.credential_status = params[5];
@@ -412,13 +480,19 @@ function createMockPool() {
         c.ids_credential_exchange_id = params[7] || c.ids_credential_exchange_id;
         c.ids_offer_short_url = params[8] || c.ids_offer_short_url;
         c.ids_offer_status = params[9] || c.ids_offer_status;
+=======
+        c.credential_hash = params[4] || c.credential_hash;
+        if (params[5]) c.credential_claims = JSON.parse(params[5]);
+        c.credential_status = params[6];
+        c.delivery_status = params[7];
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
       }
       return { rows: [] };
     }
 
-    if (sql.includes('UPDATE credentials SET credential_hash = $2 WHERE id = $1')) {
-      const c = state.credentials.find((x) => x.id === params[0]);
-      if (c) c.credential_hash = params[1];
+    if (sql.includes('UPDATE sessions SET csrf_token_hash')) {
+      const s = state.sessions.find((x) => x.id === params[0]);
+      if (s) s.csrf_token_hash = params[1];
       return { rows: [] };
     }
 
@@ -881,11 +955,139 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.equal(replay.status, 401);
   });
 
+<<<<<<< HEAD
   it('does not expose the removed mobile-approval authentication endpoints', async () => {
     const res = await request(app)
       .post('/api/v1/auth/qr/challenge')
       .send({ intendedRole: 'ADMIN', email: 'admin@nit.edu' });
     assert.equal(res.status, 404);
+=======
+  it('authenticates ADMIN with email/password and rejects invalid password', async () => {
+    const bad = await request(app)
+      .post('/api/v1/auth/admin-login')
+      .send({ email: 'admin@nit.edu', password: 'WrongPassword!' });
+    assert.equal(bad.status, 401);
+
+    const oldAdmin = await request(app)
+      .post('/api/v1/auth/admin-login')
+      .send({ email: 'admin@gmail.com', password: 'Admin@123' });
+    assert.equal(oldAdmin.status, 401);
+
+    const ok = await request(app)
+      .post('/api/v1/auth/admin-login')
+      .send({ email: 'admin@nit.edu', password: 'Admin@123' });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.data.user.email, 'admin@nit.edu');
+    assert.equal(ok.body.data.user.role, 'ADMIN');
+    assert.equal(ok.body.data.user.password_hash, undefined);
+    assert.ok(ok.headers['set-cookie'][0].includes('HttpOnly'));
+  });
+
+  it('requires admin approval before newly registered verifiers can log in with email/password', async () => {
+    const mismatch = await request(app).post('/api/v1/auth/verifier/register').send({
+      fullName: 'New Verifier',
+      email: 'new.verifier@company.example',
+      mobileNumber: '9876543210',
+      organizationName: 'Acme Corp',
+      organizationType: 'Employer / Company',
+      designation: 'HR Lead',
+      password: 'Password@123',
+      confirmPassword: 'DifferentPassword',
+    });
+    assert.equal(mismatch.status, 400);
+
+    const badMobile = await request(app).post('/api/v1/auth/verifier/register').send({
+      fullName: 'New Verifier',
+      email: 'new.verifier@company.example',
+      mobileNumber: '12345',
+      organizationName: 'Acme Corp',
+      organizationType: 'Employer / Company',
+      designation: 'HR Lead',
+      password: 'Password@123',
+      confirmPassword: 'Password@123',
+    });
+    assert.equal(badMobile.status, 400);
+
+    const reg = await request(app).post('/api/v1/auth/verifier/register').send({
+      fullName: 'New Verifier',
+      email: 'new.verifier@company.example',
+      mobileNumber: '9876543210',
+      organizationName: 'Acme Corp',
+      organizationType: 'Employer / Company',
+      designation: 'HR Lead',
+      organizationAddress: 'Hyderabad',
+      organizationWebsite: 'https://acme.example',
+      password: 'Password@123',
+      confirmPassword: 'Password@123',
+    });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.body.data.user.accountStatus, 'PENDING');
+    const newVerifierId = reg.body.data.user.id;
+
+    // Login blocked while PENDING
+    const pendingLogin = await request(app)
+      .post('/api/v1/auth/verifier-login')
+      .send({ email: 'new.verifier@company.example', password: 'Password@123' });
+    assert.equal(pendingLogin.status, 403);
+    assert.equal(pendingLogin.body.error.code, 'ACCOUNT_PENDING_APPROVAL');
+
+    // Admin approves account
+    const adminAuth = await loginAs('ADMIN', 'admin@nit.edu');
+    const approve = await request(app)
+      .patch(`/api/v1/users/${newVerifierId}/status`)
+      .set('Cookie', adminAuth.cookie)
+      .set('X-CSRF-Token', adminAuth.csrfToken)
+      .send({ accountStatus: 'ACTIVE' });
+    assert.equal(approve.status, 200);
+
+    // Login now succeeds with email/password
+    const approvedLogin = await request(app)
+      .post('/api/v1/auth/verifier-login')
+      .send({ email: 'new.verifier@company.example', password: 'Password@123' });
+    assert.equal(approvedLogin.status, 200);
+    assert.equal(approvedLogin.body.data.user.role, 'VERIFIER');
+  });
+
+  it('rejects non-12-digit Aadhaar numbers on credential issuance', async () => {
+    const issuerAuth = await loginAs('ISSUER', 'issuer@nit.edu');
+    const bad = await request(app)
+      .post('/api/v1/credentials/issue')
+      .set('Cookie', issuerAuth.cookie)
+      .set('X-CSRF-Token', issuerAuth.csrfToken)
+      .send({
+        templateId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        holderId: '10000000-0000-4000-8000-000000000003',
+        studentName: 'Aarav Patel',
+        rollNumber: '2022CS1042',
+        registrationNumber: 'REG-2022-88410',
+        degree: 'B.Tech',
+        branch: 'CSE',
+        academicYear: '2022-2026',
+        graduationYear: 2026,
+        cgpa: 9.18,
+        aadhaarNumber: '12345',
+      });
+    assert.equal(bad.status, 400);
+  });
+
+  it('validates email + role before issuing QR login challenge for Issuer, Holder, and Verifier', async () => {
+    const missing = await request(app)
+      .post('/api/v1/auth/check-email')
+      .send({ email: 'unknown@example.com', intendedRole: 'ISSUER' });
+    assert.equal(missing.status, 401);
+
+    const wrongRole = await request(app)
+      .post('/api/v1/auth/check-email')
+      .send({ email: 'issuer@nit.edu', intendedRole: 'HOLDER' });
+    assert.equal(wrongRole.status, 401);
+
+    const ok = await request(app)
+      .post('/api/v1/auth/check-email')
+      .send({ email: 'issuer@nit.edu', intendedRole: 'ISSUER' });
+    assert.equal(ok.status, 200);
+    assert.ok(ok.body.data.challenge);
+    assert.ok(ok.body.data.requestReference);
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
   });
 
   it('enforces RBAC: Admin cannot issue credentials, Holder cannot view Admin logs, CSRF is enforced', async () => {
@@ -1075,13 +1277,29 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.equal(failedLogsRes.status, 200);
     assert.ok(failedLogsRes.body.data.total >= 1);
 
-    // 7. Holder downloads PDF certificate, Verifier is blocked (403)
-    const pdfRes = await request(app)
+    // 7. Revoked certificate is removed from Holder's portal & Quick View (404), Issuer can still download PDF (200), Verifier is blocked (403)
+    const holderListAfterRevoke = await request(app)
+      .get('/api/v1/holder/credentials')
+      .set('Cookie', holderAuth.cookie);
+    assert.equal(holderListAfterRevoke.status, 200);
+    assert.equal(holderListAfterRevoke.body.data.items.some((i) => i.id === cred.id), false);
+
+    const holderRevokedPdf = await request(app)
       .get(`/api/v1/credentials/${cred.id}/download`)
       .set('Cookie', holderAuth.cookie);
+<<<<<<< HEAD
     assert.equal(pdfRes.status, 200);
     assert.ok(pdfRes.headers['content-type'].includes('application/pdf'));
     assert.equal(pdfRes.body.subarray(0, 4).toString(), '%PDF');
+=======
+    assert.equal(holderRevokedPdf.status, 404);
+
+    const issuerPdfRes = await request(app)
+      .get(`/api/v1/credentials/${cred.id}/download`)
+      .set('Cookie', issuerAuth.cookie);
+    assert.equal(issuerPdfRes.status, 200);
+    assert.ok(issuerPdfRes.headers['content-type'].includes('application/pdf'));
+>>>>>>> f17966594a423e06986ea9ae3dd8f9d7cbe4bdc5
 
     const verifierPdfBlocked = await request(app)
       .get(`/api/v1/credentials/${cred.id}/download`)
@@ -1100,5 +1318,75 @@ describe('End-to-End API, Auth, RBAC & Verification Workflow (Mocked DB)', () =>
     assert.equal(tamperedVerify.status, 200);
     assert.equal(tamperedVerify.body.data.verificationStatus, 'INVALID_TAMPERED');
     assert.equal(tamperedVerify.body.data.integrityStatus, 'INVALID');
+
+    // 9. Session restore rotates CSRF token via sessionRepository and logout clears session
+    const sessionRes = await request(app)
+      .get('/api/v1/auth/session')
+      .set('Cookie', holderAuth.cookie);
+    assert.equal(sessionRes.status, 200);
+    assert.equal(sessionRes.body.data.authenticated, true);
+    assert.ok(sessionRes.body.data.csrfToken);
+
+    const logoutRes = await request(app)
+      .post('/api/v1/auth/logout')
+      .set('Cookie', holderAuth.cookie)
+      .set('X-CSRF-Token', sessionRes.body.data.csrfToken)
+      .send({});
+    assert.equal(logoutRes.status, 200);
+  });
+
+  it('rejects forged publicKeyPem in dev_mock credential verification', async () => {
+    const crypto = require('node:crypto');
+    const issuerAuth = await loginAs('ISSUER', 'issuer@nit.edu');
+    const verifierAuth = await loginAs('VERIFIER', 'verifier@techcorp.example');
+
+    const issueRes = await request(app)
+      .post('/api/v1/credentials/issue')
+      .set('Cookie', issuerAuth.cookie)
+      .set('X-CSRF-Token', issuerAuth.csrfToken)
+      .send({
+        templateId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        holderId: '10000000-0000-4000-8000-000000000003',
+        studentName: 'Aarav Patel',
+        rollNumber: '2022CS1042',
+        registrationNumber: 'REG-2022-88410',
+        degree: 'Bachelor of Technology',
+        branch: 'Computer Science & Engineering',
+        academicYear: '2022-2026',
+        graduationYear: 2026,
+        cgpa: 9.18,
+      });
+    assert.equal(issueRes.status, 201);
+    const cred = issueRes.body.data.credential;
+
+    const { publicKey: roguePub, privateKey: roguePriv } = crypto.generateKeyPairSync('ed25519');
+    const forgedSig = crypto.sign(null, Buffer.from('forged', 'utf8'), roguePriv).toString('base64');
+
+    const verifyForged = await request(app)
+      .post('/api/v1/verification/presentation')
+      .set('Cookie', verifierAuth.cookie)
+      .set('X-CSRF-Token', verifierAuth.csrfToken)
+      .send({
+        credentialIdentifier: cred.credential_identifier,
+        presentedProof: {
+          type: 'IndyAnonCredsSimulatedEd25519',
+          signatureValue: forgedSig,
+          publicKeyPem: roguePub.export({ type: 'spki', format: 'pem' }),
+        },
+      });
+    assert.equal(verifyForged.status, 200);
+    assert.equal(verifyForged.body.data.verificationStatus, 'INVALID_INVALID_PROOF');
+    assert.equal(verifyForged.body.data.signatureStatus, 'INVALID');
+  });
+
+  it('rejects unknown credential identifiers with INVALID_NOT_FOUND', async () => {
+    const verifierAuth = await loginAs('VERIFIER', 'verifier@techcorp.example');
+    const res = await request(app)
+      .post('/api/v1/verification/presentation')
+      .set('Cookie', verifierAuth.cookie)
+      .set('X-CSRF-Token', verifierAuth.csrfToken)
+      .send({ credentialIdentifier: 'CERT-9999-DOESNOTEXIST' });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.verificationStatus, 'INVALID_NOT_FOUND');
   });
 });
